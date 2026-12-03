@@ -87,15 +87,15 @@ dependencies (only _cmake_ and _libpcap_) can be built and 'installed' in its
 own source directory:
 
 ```Shell
-# (assuming sources are put in ~/src)
-cd ~/src
-git clone https://github.com/mfontanini/libtins.git
-cd libtins
+cd "$HOME"
+curl -fL -o libtins-4.6.tar.gz https://github.com/mfontanini/libtins/archive/refs/tags/v4.6.tar.gz
+tar -xzf libtins-4.6.tar.gz
+cd libtins-4.6
 mkdir build
 cd build
 cmake ../ -DLIBTINS_BUILD_SHARED=0 -DLIBTINS_ENABLE_CXX11=1 \
  -DLIBTINS_ENABLE_ACK_TRACKER=0 -DLIBTINS_ENABLE_WPA2=0 \
- -DCMAKE_INSTALL_PREFIX=`dirname $PWD`
+ -DCMAKE_INSTALL_PREFIX="$HOME/libtins-4.6"
 make
 make install
 ```
@@ -105,8 +105,21 @@ isn't installed.)
 
 ## Building
 
-The pping2 makefile assumes libtins has been built and installed in `~/src/libtins`
-as described above. If that isn't the case, override on the command line:
+From the pping2 source directory, set `LIBTINS` to the libtins install prefix.
+Use an absolute path so the compiler receives a valid include path. With the
+installation above, run:
+
+```Shell
+make LIBTINS="$HOME/libtins-4.6"
+```
+
+On FreeBSD, use `gmake`:
+
+```Shell
+gmake LIBTINS="$HOME/libtins-4.6"
+```
+
+If libtins is installed under `/usr/local`, use `LIBTINS=/usr/local`:
 
 ```Shell
 make LIBTINS=/usr/local
