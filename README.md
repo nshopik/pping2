@@ -147,6 +147,30 @@ correct paths (no hardcoded `/usr/local` in the units, loader).
 For the worked end-to-end example (pping2 → timer loader → ClickHouse), see
 [`clickhouse.md`](clickhouse.md).
 
+### FreeBSD rc.d service
+
+Build with `gmake` as shown above, then install the binary and service:
+
+```sh
+sudo gmake install
+sudo install -d /usr/local/etc/rc.d
+sudo install -m 755 contrib/freebsd/pping2.rc /usr/local/etc/rc.d/pping2
+sudo install -d -o nobody -g nobody -m 750 /var/log/pping2
+sudo sysrc pping2_enable=YES pping2_iface=em0
+sudo service pping2 start
+```
+
+Replace `em0` with the capture interface. The service starts as root to open the
+capture device, then pping2 drops privileges to `nobody`.
+
+In `/etc/rc.conf`, `pping2_flags` takes space-separated flags and defaults to `-a`.
+Individual arguments cannot contain whitespace. `pping2_logfile` defaults to
+`/var/log/pping2/pping2.log`. For a custom path, give `nobody` write access to its directory.
+
+Use `service pping2 status` to check the process, `service pping2 reload` to reopen
+its log after rotation, and `service pping2 stop` to stop capture. To load rotated
+logs every minute, follow the [FreeBSD ClickHouse setup](clickhouse.md#freebsd-setup).
+
 ### Running without installing
 
 Two ad-hoc options skip installation:

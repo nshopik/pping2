@@ -1,0 +1,33 @@
+#!/bin/sh
+
+# PROVIDE: pping2
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name=pping2
+rcvar=pping2_enable
+command=/usr/local/bin/pping2
+pidfile=/var/run/pping2.pid
+start_cmd=pping2_start
+extra_commands=reload
+
+load_rc_config "$name"
+: "${pping2_enable:=NO}"
+: "${pping2_flags=-a}"
+: "${pping2_logfile:=/var/log/pping2/pping2.log}"
+
+pping2_start()
+(
+    if [ -z "${pping2_iface:-}" ]; then
+        warn "set pping2_iface in rc.conf"
+        return 1
+    fi
+
+    set -f
+    /usr/sbin/daemon -S -T "$name" -p "$pidfile" "$command" \
+        $pping2_flags -i "$pping2_iface" --logfile="$pping2_logfile"
+)
+
+run_rc_command "$1"
