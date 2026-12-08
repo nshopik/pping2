@@ -767,7 +767,8 @@ static void handleSighup(int) { reopenRequested = 1; }
 // so output is never silently lost.
 static bool reopenLogfile(const char* path)
 {
-    if (fflush(stdout) != 0) return false;
+    // A failed flush does not skip the reopen; the swap must happen regardless.
+    fflush(stdout);
     // O_NOFOLLOW: refuse to follow a symlink planted at the path, which would
     // otherwise turn an RCE as nobody into a root-owned write via the
     // nobody-owned /var/log/pping2/. 0640 keeps per-flow src/dst IPs, ports
