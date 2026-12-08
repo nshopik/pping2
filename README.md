@@ -168,7 +168,8 @@ Individual arguments cannot contain whitespace. `pping2_logfile` defaults to
 `/var/log/pping2/pping2.log`. For a custom path, give `nobody` write access to its directory.
 
 Use `service pping2 status` to check the process, `service pping2 reload` to reopen
-its log after rotation, and `service pping2 stop` to stop capture.
+its log after rotation, and `service pping2 stop` to stop capture. To load rotated
+logs every minute, follow the [FreeBSD ClickHouse setup](clickhouse.md#freebsd-setup).
 
 ### Running without installing
 

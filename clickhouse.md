@@ -2,8 +2,7 @@
 
 This is the worked end-to-end example for the most common pping2 deployment:
 capture on a host, batch-load aggregated rows into ClickHouse every minute.
-Everything below is automated by the Makefile install targets — you only edit
-one config file and run two commands.
+On Linux, the Makefile installs the service and loader timer. On FreeBSD, use rc.d and cron.
 
 ## Quickstart
 
@@ -20,7 +19,39 @@ sudo systemctl enable --now pping2 pping2-load.timer
 That's the entire setup. Within a minute the timer-driven loader picks up
 `/var/log/pping2/pping2.log` and inserts into the `pping_flows` table.
 
-## What got installed
+## FreeBSD setup
+
+Set up the [rc.d capture service](README.md#freebsd-rcd-service) with aggregate mode (`-a`).
+The loader uses the file-descriptor mode of `lockf` (FreeBSD 14.1 or later).
+Install Bash and an ingest client, then install the loader:
+
+```sh
+sudo pkg install bash curl
+sudo install -m 755 contrib/clickhouse/pping2-load.sh /usr/local/bin/pping2-load.sh
+```
+
+Apply `contrib/clickhouse/schema.sql` on the ClickHouse server and configure the ingest account
+as described [below](#ingest-user). Create `/usr/local/etc/pping2-load.conf` with mode `0600`,
+owned by root. The loader accepts the same ingest settings described below. For HTTP:
+
+```sh
+PPING_INGEST=curl
+CH_URL=https://clickhouse.example.net:8443
+CH_AUTH=pping2:your-password
+```
+
+If you set a custom `pping2_logfile` for rc.d, use an absolute path and set `PPING_LOGFILE` to the
+same path in the loader config. Add this line to `/etc/crontab`:
+
+```cron
+* * * * * root env PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin /usr/local/bin/pping2-load.sh
+```
+
+On FreeBSD the loader uses `lockf` to skip overlapping runs, handles batch files as `nobody`, and
+uses `service pping2 reload` to reopen the capture log. Watch syslog for messages tagged
+`pping2-load`.
+
+## Linux install paths
 
 | Path | Source | Purpose |
 | --- | --- | --- |
@@ -71,22 +102,18 @@ The loader supports two ingest paths, selected via `PPING_INGEST`:
 on the capture host. Speaks ClickHouse's native TCP protocol — slightly
 more efficient than HTTP and supports every server feature.
 
-**`curl`.** Uses ClickHouse's HTTP interface. `curl` is preinstalled on
-nearly every distro, so this path needs no extra packages on the capture
-host. Particularly useful when the host is a minimal appliance or
-container that doesn't otherwise touch ClickHouse tooling. Configure with
-`CH_URL`, `CH_AUTH`, optional `CH_DATABASE`, and `CH_CURL_OPTS` for things
-like `--cacert` or `--max-time`.
+**`curl`.** Uses ClickHouse's HTTP interface and requires `curl` on the capture host.
+This is useful for minimal appliances or containers without ClickHouse tools. Configure with
+`CH_URL`, `CH_AUTH`, optional `CH_DATABASE`, and `CH_CURL_OPTS` for options such as `--cacert`
+or `--max-time`.
 
-Both modes use the same loader timer, the same `mv` + `systemctl reload`
-rotation, and the same `.load` file retry semantics on failure. Switch by
-editing `/etc/default/pping2`; no service restart required (the loader
-re-reads the env file every minute).
+Both modes use the same rotation and `.load` file retry logic. Switch by editing the loader config.
+The next run reads the updated file.
 
 ## How rotation works
 
-`pping2-load.sh` atomically renames the active log to `.load` and runs `systemctl reload` to send
-SIGHUP. pping2 checks for reopen requests between capture reads and waits at most 250 ms for
+`pping2-load.sh` atomically renames the active log to `.load` and reloads the capture service to
+send SIGHUP. pping2 checks for reopen requests between capture reads and waits at most 250 ms for
 packets. It flushes buffered rows into the renamed file before opening a fresh log, even on an
 idle interface.
 
@@ -95,10 +122,11 @@ log. It removes the batch after successful ingestion.
 
 ## Tuning the load
 
-- `PPING_FLAGS=-a --flowMaxAge=900` halves the per-flow window from the 1800s
-  default — emit closed flows + 15-minute snapshots for long-lived flows.
+- Set `PPING_FLAGS` on Linux or `pping2_flags` on FreeBSD to `-a --flowMaxAge=900`. This halves
+  the default per-flow window from 1800 seconds, emitting closed flows and 15-minute snapshots
+  for long-lived flows.
   See README's "Output formats" for the full `-a` semantics.
-- The loader timer fires every minute. If ClickHouse is unreachable, the
+- The loader runs every minute. If ClickHouse is unreachable, the
   `.load` stays on disk and the next minute's run keeps appending to a fresh
   `pping2.log` — no data loss, just a bigger batch on the next success.
 - The shipped table TTL is 30 days
