@@ -82,6 +82,8 @@ pping2 depends on the [libtins](http://libtins.github.io/) packet parsing
 library, which should be [downloaded](http://libtins.github.io/download/) and
 built or installed first.
 
+Building pping2 requires libpcap 1.9.0 or later.
+
 pping2 uses only the core functions of libtins, so a static version with fewer
 dependencies (only _cmake_ and _libpcap_) can be built and 'installed' in its
 own source directory:

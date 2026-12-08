@@ -66,6 +66,7 @@
 #include <ifaddrs.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pwd.h>
 #include <grp.h>
 #ifdef __linux__
@@ -77,9 +78,11 @@
 #include <ctime>
 #include <iostream>
 #include <string>
+#include <stdexcept>
 #include "unordered_dense.h"   // flows/tsTbl use ankerl::unordered_dense (see decls)
 #include <utility>
 #include <cmath>
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include "tins/tins.h"
@@ -258,7 +261,7 @@ static volatile sig_atomic_t stopRequested = 0;
 // Set by SIGHUP handler (if --logfile is in use) so the packet loop can
 // reopen the log file in place after an external rotation. Async-signal-safe:
 // the handler only writes the flag; the actual reopen happens on the main
-// thread between packets.
+// thread between capture reads.
 static volatile sig_atomic_t reopenRequested = 0;
 static std::string logfilePath;   // empty when --logfile not used
 static double time_to_run;      // how many seconds to capture (0=no limit)
@@ -764,7 +767,7 @@ static void handleSighup(int) { reopenRequested = 1; }
 // so output is never silently lost.
 static bool reopenLogfile(const char* path)
 {
-    fflush(stdout);
+    if (fflush(stdout) != 0) return false;
     // O_NOFOLLOW: refuse to follow a symlink planted at the path, which would
     // otherwise turn an RCE as nobody into a root-owned write via the
     // nobody-owned /var/log/pping2/. 0640 keeps per-flow src/dst IPs, ports
@@ -779,6 +782,40 @@ static bool reopenLogfile(const char* path)
         return false;
     }
     return true;
+}
+
+static void reopenLogfileIfRequested()
+{
+    if (!reopenRequested) return;
+    reopenRequested = 0;
+    if (!reopenLogfile(logfilePath.c_str())) {
+        std::cerr << "pping: failed to reopen --logfile=" << logfilePath
+                  << ": " << strerror(errno) << "; continuing with existing fd\n";
+    }
+}
+
+static constexpr int CAPTURE_TIMEOUT_MS = 250;
+
+static int dispatchLivePackets(pcap_t* handle, int count, pcap_handler callback, u_char* user)
+{
+    while (!stopRequested) {
+        reopenLogfileIfRequested();
+        int received = pcap_dispatch(handle, count, callback, user);
+        if (received != 0) return received;
+
+        // Some capture devices need a read after timeout even without readable events.
+        int timeout = CAPTURE_TIMEOUT_MS;
+        const timeval* required = pcap_get_required_select_timeout(handle);
+        if (required && required->tv_sec == 0) {
+            timeout = std::min<long>(timeout, required->tv_usec / 1000);
+        }
+        struct pollfd capture{pcap_get_selectable_fd(handle), POLLIN, 0};
+        if (poll(&capture, 1, timeout) < 0 && errno != EINTR) {
+            perror("poll capture");
+            return PCAP_ERROR;
+        }
+    }
+    return PCAP_ERROR_BREAK;
 }
 
 // Drop root after the packet socket / pcap file is open. The packet loop
@@ -1037,7 +1074,7 @@ int main(int argc, char* const* argv)
         config.set_filter(filter);
         config.set_promisc_mode(false);
         config.set_snap_len(SNAP_LEN);
-        config.set_timeout(250);
+        config.set_timeout(CAPTURE_TIMEOUT_MS);
         // libpcap's ~2MB default capture ring overflows on any packet-loop
         // stall at 10G. 16MB holds ~30k min-size frames. No effect on
         // FileSniffer, so set unconditionally.
@@ -1046,6 +1083,13 @@ int main(int argc, char* const* argv)
         try {
             if (liveInp) {
                 snif = new Sniffer(fname, config);
+                if (!logfilePath.empty()) {
+                    char errbuf[PCAP_ERRBUF_SIZE];
+                    if (pcap_setnonblock(snif->get_pcap_handle(), 1, errbuf) < 0) {
+                        throw std::runtime_error(errbuf);
+                    }
+                    snif->set_pcap_sniffing_method(dispatchLivePackets);
+                }
                 fprintf(stderr, "pping2 %s capturing on %s\n",
                         PPING_VERSION, fname.c_str());
                 if (filtLocal) {
@@ -1124,14 +1168,7 @@ int main(int argc, char* const* argv)
 
     for (const auto& packet : *snif) {
         if (stopRequested) break;
-        if (reopenRequested) {
-            reopenRequested = 0;
-            if (!logfilePath.empty() && !reopenLogfile(logfilePath.c_str())) {
-                std::cerr << "pping: failed to reopen --logfile="
-                          << logfilePath << ": " << strerror(errno)
-                          << "; continuing with existing fd\n";
-            }
-        }
+        reopenLogfileIfRequested();
         process_packet(packet);
         ++totalPkts;
 
