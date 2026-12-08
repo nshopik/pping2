@@ -85,13 +85,13 @@ re-reads the env file every minute).
 
 ## How rotation works
 
-`pping2-load.sh` rotates by `mv` — atomic at the dirent level, so pping2's
-open fd stays valid on the renamed inode and no rows are lost. `systemctl
-reload` then sends SIGHUP; pping2 reopens its `--logfile` path on the next
-packet-loop tick, capped at libtins's 250ms pcap timeout. On ingest failure
-the `.load` file persists; the next minute's run retries ingesting it
-before touching the current logfile, so a transient ClickHouse outage
-self-heals without an operator clearing the file by hand.
+`pping2-load.sh` atomically renames the active log to `.load` and runs `systemctl reload` to send
+SIGHUP. pping2 checks for reopen requests between capture reads and waits at most 250 ms for
+packets. It flushes buffered rows into the renamed file before opening a fresh log, even on an
+idle interface.
+
+If ingestion fails, the loader preserves the batch and retries it before rotating the current
+log. It removes the batch after successful ingestion.
 
 ## Tuning the load
 
