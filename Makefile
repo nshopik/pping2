@@ -4,8 +4,12 @@ LIBTINS = $(HOME)/src/libtins
 CPPFLAGS += -I$(LIBTINS)/include
 CPPFLAGS += -Ithird_party
 LDFLAGS += -L$(LIBTINS)/lib -ltins -lpcap
-CXXFLAGS += -std=c++17 -g -O3 -Wall -flto=auto
-LDFLAGS  += -flto=auto
+LTO_FLAGS = -flto=auto
+ifeq ($(shell uname -s),FreeBSD)
+LTO_FLAGS = -flto
+endif
+CXXFLAGS += -std=c++17 -g -O3 -Wall $(LTO_FLAGS)
+LDFLAGS  += $(LTO_FLAGS)
 
 # Version string: git describe, else the VERSION file (tarballs), else unknown.
 # The braces group the fallback chain before `sed`; without them a failing
@@ -19,7 +23,7 @@ CPPFLAGS += -DPPING_VERSION=\"$(VERSION)\"
 # The CRC32C hash needs SSE4.2 (in x86-64-v3) on amd64 and +crc on aarch64:
 # GCC's default -march=armv8-a leaves CRC32 off despite ARMv8.0-A mandating it.
 # Last -march wins, so appending -march=native via CXXFLAGS overrides this.
-ifeq ($(shell uname -m),x86_64)
+ifneq ($(filter x86_64 amd64,$(shell uname -m)),)
 CXXFLAGS += -march=x86-64-v3
 endif
 ifeq ($(shell uname -m),aarch64)
