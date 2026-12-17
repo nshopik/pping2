@@ -1,8 +1,5 @@
 # Project guidance for Claude Code
 
-Maintained fork of `pollere/pping`. The implementation is a single translation
-unit (`pping.cpp`).
-
 ## GitHub remotes and PR targets
 
 - `origin` = `nshopik/pping2` (the fork — push here, open PRs here)
@@ -18,26 +15,18 @@ gh pr create --repo nshopik/pping2 --base master --head <branch> ...
 Target `pollere/pping` only when explicitly contributing back upstream — ask
 first.
 
-## Golden files
-
-Regenerate `test/golden/` with `make goldens` (after `make pcaps` if
-`test/synth/` changed). Changing output format means regenerating goldens for
-every mode.
-
 ## Local-only artifacts (do not commit)
 
-`docs/superpowers/` is deprecated: add nothing there. `.gitignore` blocks it;
-never `git add -f` inside it. Specs go in `docs/specs/` per
-`docs/CONVENTIONS.md` and are committed. Plans, brainstorm notes and any other
-planning artifact produced during a task stay on disk, uncommitted. `make bench`
-output goes in an issue body, never in a repo file.
-
-## Doc conventions
-
-Decision records, specs, ROADMAP: `docs/CONVENTIONS.md`. Read the records touching your area first.
+- `docs/superpowers/` is deprecated: add nothing there; never `git add -f`
+  inside it.
+- Plans, brainstorm notes and other planning artifacts stay on disk,
+  uncommitted.
+- `make bench` output goes in an issue body, never in a repo file.
 
 ## Doc rules
 
+- Specs and decision records: `docs/CONVENTIONS.md`. Read the records touching
+  your area first.
 - Detail the code doesn't show goes in the commit, spec or a topic doc (such
   as `clickhouse.md`), never in module docs.
 - A fact the code and paths don't show has one reference doc, updated in the
@@ -49,7 +38,10 @@ Decision records, specs, ROADMAP: `docs/CONVENTIONS.md`. Read the records touchi
 
 ## Review invariants
 
-Reviewers cite these rules: goldens regenerated for every mode when output
-format changes; nothing under `docs/superpowers/` is committed. Reference
-sources: `test/golden/` (expected output per mode), `clickhouse.md`
+Reviewers cite these rules:
+
+- Output format changes → goldens regenerated for every mode (`make goldens`).
+- Nothing under `docs/superpowers/` is committed.
+
+Reference sources: `test/golden/` (expected output per mode), `clickhouse.md`
 (ClickHouse schema and loader) and `docs/specs/`.
