@@ -757,7 +757,15 @@ static std::string localAddrOf(const std::string& ifname)
     return local;
 }
 
-static void handleSignal(int) { stopRequested = 1; }
+static pcap_t* captureHandle = nullptr;  // set once before the handlers are installed
+
+// pcap_breakloop() only sets a flag (and on Linux writes an eventfd), so it is
+// async-signal-safe; it wakes a blocking pcap_loop on a link with no traffic.
+static void handleSignal(int)
+{
+    stopRequested = 1;
+    if (captureHandle) pcap_breakloop(captureHandle);
+}
 
 // Do NOT call reopenLogfile() from here: fflush/open/dup2/close are not
 // async-signal-safe per signal-safety(7). The packet loop consumes the flag.
@@ -1145,10 +1153,11 @@ int main(int argc, char* const* argv)
     struct timespec wallStart, wallEnd;
     clock_gettime(CLOCK_MONOTONIC, &wallStart);
 
-    // Catch Ctrl+C and SIGTERM so the loop exits cleanly via the flag check
-    // below. In file mode this lets the wall-clock summary still print after
-    // an interrupted long replay. No SA_RESTART so libpcap returns from its
-    // blocking read promptly on signal.
+    // Catch Ctrl+C and SIGTERM so the loop exits cleanly. In file mode this
+    // lets the wall-clock summary still print after an interrupted long
+    // replay. The flag alone is only checked per packet; pcap_breakloop()
+    // makes libpcap return on a link with no matching traffic.
+    captureHandle = snif->get_pcap_handle();
     struct sigaction sa{};
     sa.sa_handler = handleSignal;
     sigemptyset(&sa.sa_mask);

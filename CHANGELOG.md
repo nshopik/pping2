@@ -9,10 +9,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## Unreleased
 
+### Changed
+
+- Building pping2 requires libpcap 1.10.0 or later.
+
 ### Fixed
 
 - The ClickHouse loader no longer aborts when `/etc/default/pping2` is absent.
 - Source tarballs without `.git` report the correct version in `-V` and the `--help` banner.
+- SIGINT and SIGTERM stop a live capture on a link with no matching traffic.
 
 ## v1.2.4 — 2026-07-21
 
