@@ -77,8 +77,7 @@ clean:
 	rm -rf pgo-data
 
 bench: pping2
-	@mkdir -p docs/superpowers/baselines
-	@./test/bench.sh | tee "docs/superpowers/baselines/$$(date -u +%Y-%m-%d)-bench-$$(git rev-parse --short HEAD).txt"
+	@./test/bench.sh
 
 # Profile-Guided Optimization: instrument, replay a pcap, rebuild with the
 # profile. Training input is $BENCH_PCAP, else ~/bench.pcap; supply a 1M+

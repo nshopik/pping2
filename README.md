@@ -325,8 +325,8 @@ At 10 Gbit/s line rate each packet on the wire has a fixed per-packet budget
 
 ### Reference numbers
 
-Run the bench harness on your hardware (`make bench` writes a dated baseline
-under `docs/superpowers/baselines/`). On an Intel i7-12700F (Alder Lake,
+Run the bench harness on your hardware (`make bench` prints the results to
+stdout). On an Intel i7-12700F (Alder Lake,
 x86-64-v3), 4 M-packet pcap, 10 iterations median:
 
 | mode | ns/pkt | Mpps |
