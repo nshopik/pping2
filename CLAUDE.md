@@ -32,11 +32,6 @@ never `git add -f` inside it. Specs go in `docs/specs/` per
 planning artifact produced during a task stay on disk, uncommitted. `make bench`
 output goes in an issue body, never in a repo file.
 
-## TODOS.md hygiene
-
-A completed TODO gets its line **removed entirely** — not `- [x] ...`, not
-moved to a "Completed" section. `TODOS.md` only lists work still open.
-
 ## Doc conventions
 
 Decision records, specs, ROADMAP: `docs/CONVENTIONS.md`. Read the records touching your area first.
@@ -55,7 +50,6 @@ Decision records, specs, ROADMAP: `docs/CONVENTIONS.md`. Read the records touchi
 ## Review invariants
 
 Reviewers cite these rules: goldens regenerated for every mode when output
-format changes; `TODOS.md` lists only open work; nothing under
-`docs/superpowers/` is committed. Reference sources: `test/golden/` (expected
-output per mode), `clickhouse.md` (ClickHouse schema and loader) and
-`docs/specs/`.
+format changes; nothing under `docs/superpowers/` is committed. Reference
+sources: `test/golden/` (expected output per mode), `clickhouse.md`
+(ClickHouse schema and loader) and `docs/specs/`.

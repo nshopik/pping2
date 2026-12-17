@@ -88,7 +88,7 @@ CH_ARGS="--host ch.internal --user pping2 --password=hunter2 --database metrics"
 # CH_DATABASE=metrics
 ```
 
-**Multi-interface:** not supported. Tracked in `TODOS.md`.
+**Multi-interface:** not supported. Tracked in #45.
 
 **`CH_ARGS`** is passed unquoted to `clickhouse-client`, so multi-flag values
 like the example above just work. Values must not contain internal spaces;
