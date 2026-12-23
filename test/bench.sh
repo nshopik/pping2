@@ -50,7 +50,7 @@ fi
 # Packet count from pcap global header + record headers (portable awk approach)
 # pping stderr summary reports pkt count; grab it from a single run.
 PKT_COUNT=$("$PPING" -v --mode hybrid -r "$BENCH_PCAP" 2>&1 1>/dev/null \
-            | awk '/^wall-clock/ { for (i=1;i<=NF;i++) if ($i=="packets") { print $(i-1); exit } }')
+            | awk '/^wall-clock/ { for (i=1;i<=NF;i++) if ($i=="packets,") { print $(i-1); exit } }')
 PKT_COUNT="${PKT_COUNT:-unknown}"
 
 # --- Header ---

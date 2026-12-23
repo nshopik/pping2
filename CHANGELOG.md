@@ -12,6 +12,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Changed
 
 - Building pping2 requires libpcap 1.10.0 or later.
+- pping2 keeps the memory of expired flows for reuse instead of returning it to the system.
 
 ### Fixed
 

@@ -173,39 +173,61 @@ static inline bool seq_geq(uint32_t a, uint32_t b) noexcept {
     return int32_t(a - b) >= 0;
 }
 
+// Per-packet fields come first; keep the 4-byte fields and flags together.
 struct flowRec {
     double last_tm{};
-    double min{1e30};   // current min value for capturepoint-to-source RTT
     double bytesSnt{};  // number of bytes sent through CP toward dst
                         // inbound-to-CP, or return, direction
-    double lstBytesSnt{};   //value of bytesSnt for flow at previous pping printing
+    // Peer flowRec, nulled on peer expiry so it can never dangle. revFlow stays
+    // sticky-true; revFlowRec does not. Links the freelist while the record is free.
+    flowRec* revFlowRec{nullptr};
+
+    // SEQ-path state (used in --mode seq and --mode hybrid for non-TS flows)
+    uint32_t outstanding_end{0};   // expected ack; 0 = no measurement in flight
+    uint32_t high_seq{0};          // highest seq+eff_len seen forward
+
+    uint32_t n_samples = 0;        // RTT matches in current window; reset on age-cap
+
+    bool     revFlow{};            //inidcates if a reverse flow has been seen
+    bool     tsCapable{false};     // set once on the first packet, then never modified
+    bool     classified{false};    // set once on the first packet, then never modified
+    bool     high_seq_init{false}; // sentinel-safe across full uint32 range
+    bool     retx_flag{false};     // strict Karn: invalidate sample if set
+    bool     closed = false;       // FIN on this direction, or RST on either
+
+    double   outstanding_time{0.}; // capTm at store
     double bytesDep{};  // set on RTT sample computation for the stream for which
                         // this flow is the "forward" or outbound-from-mp direction.
                         // It is the value of this bytes_snt when a TSval entry was made
                         // and is set when an RTT is computed for this stream by getting a
                         // match on TSval entry by reverse flow, i.e. the number of bytes
                         // departed through CP the last time an RTT was computed for this stream
-    bool revFlow{};             //inidcates if a reverse flow has been seen
-    // Peer flowRec, nulled on peer expiry so it can never dangle. revFlow stays
-    // sticky-true; revFlowRec does not.
-    flowRec* revFlowRec{nullptr};
-
-    // SEQ-path state (used in --mode seq and --mode hybrid for non-TS flows)
-    uint32_t outstanding_end{0};   // expected ack; 0 = no measurement in flight
-    double   outstanding_time{0.}; // capTm at store
-    uint32_t high_seq{0};          // highest seq+eff_len seen forward
-    bool     high_seq_init{false}; // sentinel-safe across full uint32 range
-    bool     retx_flag{false};     // strict Karn: invalidate sample if set
-
-    // Aggregator state (used in --aggregate mode for per-flow rows).
-    uint32_t n_samples    = 0;        // RTT matches in current window; reset on age-cap
-    double   window_start = 0.;       // capTm at flow creation or last age-cap reset
-    bool     closed       = false;    // FIN on this direction, or RST on either
-
-    // Set once on first packet through process_packet, then never modified.
-    bool     tsCapable{false};
-    bool     classified{false};
+    double min{1e30};   // current min value for capturepoint-to-source RTT
+    double lstBytesSnt{};   //value of bytesSnt for flow at previous pping printing
+    double window_start = 0.;      // capTm at flow creation or last age-cap reset
 };
+static_assert(sizeof(flowRec) == 88, "flowRec size changed; check field packing");
+
+static constexpr size_t FLOW_BLOCK_RECS = 4096;
+static flowRec* freeFlowRecs = nullptr;
+
+static void freeFlowRec(flowRec* fr) noexcept
+{
+    fr->revFlowRec = freeFlowRecs;
+    freeFlowRecs = fr;
+}
+
+static flowRec* allocFlowRec()
+{
+    if (!freeFlowRecs) {
+        flowRec* block = new flowRec[FLOW_BLOCK_RECS];  // never given back
+        for (size_t i = FLOW_BLOCK_RECS; i-- > 0;) freeFlowRec(&block[i]);
+    }
+    flowRec* fr = freeFlowRecs;
+    freeFlowRecs = fr->revFlowRec;
+    *fr = flowRec{};
+    return fr;
+}
 
 struct tsInfo {
     double t;       //wall clock time of new TSval pkt arrival (negated after match)
@@ -479,7 +501,7 @@ static void process_packet(const Packet& pkt)
             flows.erase(fit);
             return;
         }
-        fr = new flowRec();
+        fr = allocFlowRec();
         fr->window_start = capTm;
         fit->second = fr;
         flowCnt++;
@@ -624,7 +646,7 @@ static void process_packet(const Packet& pkt)
         // the in-flight measurement on the forward (reverse-of-this-packet) flow.
         if (flags & TCP::ACK) {
             const uint32_t ack = t_tcp->ack_seq();
-            // Null when the peer has expired (cleanUp unlinks before delete).
+            // Null when the peer has expired (cleanUp unlinks before freeing).
             flowRec* rr = fr->revFlowRec;
             if (rr && rr->outstanding_end != 0 && seq_geq(ack, rr->outstanding_end)) {
                 const double rtt        = capTm - rr->outstanding_time;
@@ -689,9 +711,9 @@ static void cleanUp(double n, bool flush_all = false)
         }
 
         if (retire) {
-            // Unlink peer's cached pointer before delete to avoid dangling.
+            // Unlink peer's cached pointer before freeing to avoid dangling.
             if (fr->revFlowRec) fr->revFlowRec->revFlowRec = nullptr;
-            delete fr;
+            freeFlowRec(fr);
             it = flows.erase(it);
             flowCnt--;
             continue;
