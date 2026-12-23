@@ -391,12 +391,12 @@ static void test_cleanUp()
     flowCnt = 0;
 
     FlowKey f1 = makeFlow4(10, 0, 0, 1, 10, 0, 0, 2, 1, 2);
-    flowRec* fr1 = new flowRec();
+    flowRec* fr1 = allocFlowRec();
     fr1->last_tm = 500.0;
     flows[f1] = fr1;
 
     FlowKey f2 = makeFlow4(10, 0, 0, 1, 10, 0, 0, 3, 1, 3);
-    flowRec* fr2 = new flowRec();
+    flowRec* fr2 = allocFlowRec();
     fr2->last_tm = 499.0;
     flows[f2] = fr2;
 
@@ -406,13 +406,56 @@ static void test_cleanUp()
 
     ASSERT_EQ(flows.count(f1), 1u);   // idle == 300, survives
     ASSERT_EQ(flows.count(f2), 0u);   // idle == 301, evicted
+    ASSERT_EQ(freeFlowRecs == fr2, true);
     ASSERT_EQ(flowCnt, 1);
 
-    delete flows[f1];
+    freeFlowRec(flows[f1]);
     flows.clear();
     flowCnt = 0;
 }
 REGISTER_TEST(test_cleanUp);
+
+static void test_flowRec_pool_recycles_reset_records()
+{
+    // More than one block, so the pool has to grow while records are live.
+    std::vector<flowRec*> recs;
+    for (size_t i = 0; i < FLOW_BLOCK_RECS + 1; ++i) {
+        recs.push_back(allocFlowRec());
+    }
+    std::vector<flowRec*> sorted(recs);
+    std::sort(sorted.begin(), sorted.end());
+    ASSERT_EQ(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end(), true);
+
+    // Dirty every field of an expired record; reuse must hand back defaults.
+    flowRec* used = recs.back();
+    recs.pop_back();
+    used->last_tm = used->bytesSnt = used->bytesDep = used->lstBytesSnt = 7.;
+    used->min = used->outstanding_time = used->window_start = 7.;
+    used->outstanding_end = used->high_seq = used->n_samples = 7;
+    used->revFlow = used->tsCapable = used->classified = true;
+    used->high_seq_init = used->retx_flag = used->closed = true;
+    freeFlowRec(used);
+
+    flowRec* fr = allocFlowRec();
+    ASSERT_EQ(fr == used, true);
+    ASSERT_EQ(fr->last_tm, 0.);
+    ASSERT_EQ(fr->bytesSnt, 0.);
+    ASSERT_EQ(fr->bytesDep, 0.);
+    ASSERT_EQ(fr->lstBytesSnt, 0.);
+    ASSERT_EQ(fr->min, 1e30);
+    ASSERT_EQ(fr->outstanding_time, 0.);
+    ASSERT_EQ(fr->window_start, 0.);
+    ASSERT_EQ(fr->outstanding_end, 0u);
+    ASSERT_EQ(fr->high_seq, 0u);
+    ASSERT_EQ(fr->n_samples, 0u);
+    ASSERT_EQ(fr->revFlowRec == nullptr, true);
+    ASSERT_EQ(fr->revFlow || fr->tsCapable || fr->classified, false);
+    ASSERT_EQ(fr->high_seq_init || fr->retx_flag || fr->closed, false);
+
+    freeFlowRec(fr);
+    for (flowRec* rec : recs) freeFlowRec(rec);
+}
+REGISTER_TEST(test_flowRec_pool_recycles_reset_records);
 
 /* -------------------------------------------------------------------------
  * emit_aggregated — formats one row to stdout in the -a / --aggregate
@@ -564,7 +607,7 @@ static void test_cleanUp_closed_emits_and_deletes()
 
     // Closed flow with samples — should emit + delete
     FlowKey f1 = makeFlow4(10, 0, 0, 1, 10, 0, 0, 2, 1, 2);
-    flowRec* fr1 = new flowRec();
+    flowRec* fr1 = allocFlowRec();
     fr1->last_tm = 50.0;
     fr1->min = 0.001;
     fr1->n_samples = 4;
@@ -576,7 +619,7 @@ static void test_cleanUp_closed_emits_and_deletes()
 
     // Closed flow with no samples — should silently delete (no emit)
     FlowKey f2 = makeFlow4(10, 0, 0, 3, 10, 0, 0, 4, 1, 2);
-    flowRec* fr2 = new flowRec();
+    flowRec* fr2 = allocFlowRec();
     fr2->last_tm = 50.0;
     fr2->min = 1e30;
     fr2->n_samples = 0;
@@ -621,7 +664,7 @@ static void test_cleanUp_idle_with_samples_emits()
     // Idle flow with samples — emits + deletes.
     // flowMaxIdle = 300 by default; idle = 1000 - 600 = 400 > 300.
     FlowKey f = makeFlow4(10, 0, 0, 1, 10, 0, 0, 2, 1, 2);
-    flowRec* fr = new flowRec();
+    flowRec* fr = allocFlowRec();
     fr->last_tm = 600.0;
     fr->min = 0.002;
     fr->n_samples = 5;
@@ -656,7 +699,7 @@ static void test_cleanUp_idle_zero_samples_silent_delete()
 
     // Idle flow with zero samples — silently deleted, no emit.
     FlowKey f = makeFlow4(10, 0, 0, 1, 10, 0, 0, 2, 1, 2);
-    flowRec* fr = new flowRec();
+    flowRec* fr = allocFlowRec();
     fr->last_tm = 600.0;
     fr->n_samples = 0;
     flows[f] = fr;
@@ -691,7 +734,7 @@ static void test_cleanUp_age_cap_resets_window_keeps_tcp_state()
 
     // Active flow — packets recent, but window started long ago.
     FlowKey f = makeFlow4(10, 0, 0, 1, 10, 0, 0, 2, 1, 2);
-    flowRec* fr = new flowRec();
+    flowRec* fr = allocFlowRec();
     fr->last_tm = 195.0;        // recent — not idle
     fr->window_start = 50.0;    // 200 - 50 = 150 > flowMaxAge (100): cap fires
     fr->min = 0.003;
@@ -730,7 +773,7 @@ static void test_cleanUp_age_cap_resets_window_keeps_tcp_state()
     ASSERT_EQ(alive->outstanding_time, 195.0);
     ASSERT_EQ(alive->bytesSnt, 1000.0);
 
-    delete flows[f];
+    freeFlowRec(flows[f]);
     flows.clear();
     flowCnt = 0;
     offTm = saved_off;
@@ -757,7 +800,7 @@ static void test_cleanUp_age_cap_skipped_in_non_agg_mode()
     capTm = 200.0;
 
     FlowKey f = makeFlow4(10, 0, 0, 1, 10, 0, 0, 2, 1, 2);
-    flowRec* fr = new flowRec();
+    flowRec* fr = allocFlowRec();
     fr->last_tm = 195.0;          // recent — not idle
     fr->window_start = 50.0;      // 200 - 50 = 150 > flowMaxAge (100)
     fr->min = 0.003;
@@ -778,7 +821,7 @@ static void test_cleanUp_age_cap_skipped_in_non_agg_mode()
     ASSERT_EQ(alive->window_start, 50.0);        // untouched
     ASSERT_EQ((int)alive->n_samples, 9);         // untouched
 
-    delete flows[f];
+    freeFlowRec(flows[f]);
     flows.clear();
     flowCnt = 0;
     aggregateOutput = saved_agg;
@@ -799,7 +842,7 @@ static void test_cleanUp_age_cap_disabled_when_zero()
     capTm = 1e9;           // very large
 
     FlowKey f = makeFlow4(10, 0, 0, 1, 10, 0, 0, 2, 1, 2);
-    flowRec* fr = new flowRec();
+    flowRec* fr = allocFlowRec();
     fr->last_tm = 1e9 - 1.;     // recent
     fr->window_start = 0.0;     // long-ago — would cap-fire if cap were enabled
     fr->n_samples = 5;
@@ -814,7 +857,7 @@ static void test_cleanUp_age_cap_disabled_when_zero()
     ASSERT_EQ(flows[f]->window_start, 0.0);   // untouched
     ASSERT_EQ((int)flows[f]->n_samples, 5);
 
-    delete flows[f];
+    freeFlowRec(flows[f]);
     flows.clear();
     flowCnt = 0;
     aggregateOutput = saved_agg;
@@ -839,17 +882,17 @@ static void test_cleanUp_flush_all_drains_active_flows()
     // Three active (non-idle, non-closed, no age-cap) flows.
     // f1, f2 have samples (should emit), f3 has zero (silent delete).
     FlowKey f1 = makeFlow4(10, 0, 0, 1, 10, 0, 0, 2, 1, 2);
-    flowRec* fr1 = new flowRec();
+    flowRec* fr1 = allocFlowRec();
     fr1->last_tm = 99.0; fr1->min = 0.001; fr1->n_samples = 3; fr1->tsCapable = true;
     flows[f1] = fr1;
 
     FlowKey f2 = makeFlow4(10, 0, 0, 3, 10, 0, 0, 4, 3, 4);
-    flowRec* fr2 = new flowRec();
+    flowRec* fr2 = allocFlowRec();
     fr2->last_tm = 99.5; fr2->min = 0.002; fr2->n_samples = 7; fr2->tsCapable = false;
     flows[f2] = fr2;
 
     FlowKey f3 = makeFlow4(10, 0, 0, 5, 10, 0, 0, 6, 5, 6);
-    flowRec* fr3 = new flowRec();
+    flowRec* fr3 = allocFlowRec();
     fr3->last_tm = 99.0; fr3->n_samples = 0;
     flows[f3] = fr3;
 
