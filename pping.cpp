@@ -444,6 +444,32 @@ static void emit_aggregated(const flowRec* fr, const FlowKey& fk)
     maybeFlush();
 }
 
+// Frame size on the wire, less the FCS. ipLen is the IP packet's length from
+// its header, 0 when the header does not give one.
+static uint32_t wireSize(const PDU& frame, const PDU& ipPdu, uint32_t ipLen)
+{
+    if (ipLen == 0) return frame.size();
+    if (frame.pdu_type() == PDU::ETHERNET_II && frame.inner_pdu() == &ipPdu) {
+        return std::max(60u, 14u + ipLen);   // libtins pads short frames to 60
+    }
+    return frame.size() - ipPdu.size() + ipLen;
+}
+
+// TCP payload length on the wire; ipLen as for wireSize().
+static uint32_t wirePayload(const TCP& tcp, const PDU& ipPdu, uint32_t ipLen)
+{
+    if (ipLen == 0) {
+        const PDU* inner = tcp.inner_pdu();
+        return inner ? inner->size() : 0u;
+    }
+    // Every header from IP up to TCP, IPv6 extension headers included.
+    uint32_t hdrs = tcp.data_offset() * 4u;
+    for (const PDU* p = &ipPdu; p != &tcp; p = p->inner_pdu()) {
+        hdrs += p->header_size();
+    }
+    return ipLen > hdrs ? ipLen - hdrs : 0u;
+}
+
 static void process_packet(const Packet& pkt)
 {
     pktCnt++;
@@ -456,18 +482,24 @@ static void process_packet(const Packet& pkt)
     FlowKey fk;
     const IP* ip;
     const IPv6* ipv6;
+    const PDU* ipPdu;
+    uint32_t ipLen;
     if ((ip = pkt.pdu()->find_pdu<IP>()) != nullptr) {
         uint32_t s = ip->src_addr();
         uint32_t d = ip->dst_addr();
         std::memcpy(fk.srcIP.data(), &s, 4);
         std::memcpy(fk.dstIP.data(), &d, 4);
         fk.af = 4;
+        ipPdu = ip;
+        ipLen = ip->tot_len();
     } else if ((ipv6 = pkt.pdu()->find_pdu<IPv6>()) != nullptr) {
         IPv6Address sa = ipv6->src_addr();
         IPv6Address da = ipv6->dst_addr();
         std::copy(sa.begin(), sa.end(), fk.srcIP.begin());
         std::copy(da.begin(), da.end(), fk.dstIP.begin());
         fk.af = 6;
+        ipPdu = ipv6;
+        ipLen = ipv6->payload_length() ? 40u + ipv6->payload_length() : 0u;
     } else {
         not_v4or6++;
         return;
@@ -558,7 +590,7 @@ static void process_packet(const Packet& pkt)
             if (fr->revFlowRec) fr->revFlowRec->closed = true;
         }
     }
-    double arr_fwd = fr->bytesSnt + pkt.pdu()->size();
+    double arr_fwd = fr->bytesSnt + wireSize(*pkt.pdu(), *ipPdu, ipLen);
     fr->bytesSnt = arr_fwd;
 
     // --mode ts drops non-TS flows, counted as no_TS.
@@ -610,8 +642,7 @@ static void process_packet(const Packet& pkt)
         const uint32_t seq    = t_tcp->seq();
         const auto     flags  = t_tcp->flags();
         // Payload length: zero on a pure ACK / SYN / FIN / RST.
-        const PDU*     inner  = t_tcp->inner_pdu();
-        const uint32_t pay    = inner ? static_cast<uint32_t>(inner->size()) : 0u;
+        const uint32_t pay    = wirePayload(*t_tcp, *ipPdu, ipLen);
         const uint32_t eff_len = pay
                                + ((flags & TCP::SYN) ? 1u : 0u)
                                + ((flags & TCP::FIN) ? 1u : 0u);
@@ -943,19 +974,19 @@ static void help(const char* pname) {
 "\n"
 "  -m|--machine       'machine readable' output format suitable\n"
 "                     for graphing or post-processing. Timestamps\n"
-"                     are printed as seconds since capture start.\n"
+"                     are printed as Unix epoch seconds.\n"
 "                     RTT is printed as seconds with a resolution of\n"
 "                     1us (6 digits after decimal point).\n"
 "                     Fields: timestamp rtt srcIP dstIP\n"
 "\n"
 "  -e|--extended      'machine readable' output format suitable\n"
 "                     for graphing or post-processing. Timestamps\n"
-"                     are printed as seconds since capture start.\n"
+"                     are printed as Unix epoch seconds.\n"
 "                     RTT and minRTT are printed as seconds. All\n"
 "                     times have a resolution of 1us (6 digits after\n"
 "                     decimal point).\n"
 "                     Fields: timestamp rtt minRTT fBytes dBytes pBytes\n"
-"                     srcIP sport dstIP dport node\n"
+"                     srcIP sport dstIP dport node tag\n"
 "\n"
 "  -a|--aggregate     emit one row per flow per closure-or-window event\n"
 "                     instead of one row per RTT match. Mutually exclusive\n"
