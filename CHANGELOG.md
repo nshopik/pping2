@@ -19,6 +19,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The ClickHouse loader no longer aborts when `/etc/default/pping2` is absent.
 - Source tarballs without `.git` report the correct version in `-V` and the `--help` banner.
 - SIGINT and SIGTERM stop a live capture on a link with no matching traffic.
+- The `-e` byte fields take each packet's size from its IP length instead of its captured bytes.
+- SEQ-path RTT samples no longer end early at an ACK for part of a segment whose capture was
+  truncated.
 
 ## v1.2.4 — 2026-07-21
 

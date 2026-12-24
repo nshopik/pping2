@@ -8,6 +8,7 @@ from . import (
     idle,
     no_synack,
     known,
+    snaplen,
 )
 
 
@@ -19,6 +20,9 @@ def main():
     common.write("idle.pcap",            idle.build())
     common.write("no_synack.pcap",       no_synack.build())
     common.write("known.pcap",           known.build())
+    pkts = snaplen.build()
+    common.write("snaplen.pcap",         pkts)
+    common.write("snaplen-144.pcap",     snaplen.truncate(pkts))
 
 
 if __name__ == "__main__":

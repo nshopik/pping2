@@ -915,6 +915,86 @@ static void test_cleanUp_flush_all_drains_active_flows()
 REGISTER_TEST(test_cleanUp_flush_all_drains_active_flows);
 
 /* -------------------------------------------------------------------------
+ * process_packet: sizes come from the IP length field
+ * ---------------------------------------------------------------------- */
+
+// Covers encapsulations that the built-in "tcp" filter keeps out of the pcap tests.
+static void test_process_packet_wire_sizes()
+{
+    const int64_t saved_off = offTm;
+    offTm = 0;
+    IPv6 ext6("2001:db8::2", "2001:db8::1");
+    const uint8_t dstopts[6] = {1, 4, 0, 0, 0, 0};
+    ext6.add_header(IPv6::ext_header(IPv6::DESTINATION_ROUTING_OPTIONS,
+                                     sizeof dstopts, dstopts));
+    const IP v4("10.0.0.2", "10.0.0.1");
+    const IPv6 v6("2001:db8::2", "2001:db8::1");
+
+    const struct {
+        const char* name;
+        EthernetII link;
+        uint32_t payload;
+        size_t captured;    // bytes kept of the frame, 0 for all
+        double frame;
+        uint8_t ipLen = 0;  // written over the IPv4 length field, 0 to keep it
+    } cases[] = {
+        {"v4 cut",         EthernetII() / v4,             1000, SNAP_LEN, 1054.},
+        {"v4 padded",      EthernetII() / v4,             1,    0,        60.},
+        {"vlan cut",       EthernetII() / Dot1Q(7) / v4,  1000, SNAP_LEN, 1058.},
+        {"vlan padded",    EthernetII() / Dot1Q(7) / v4,  1,    0,        60.},
+        {"v4 in v6",       EthernetII() / v6 / v4,        1000, 0,        1094.},
+        {"v6",             EthernetII() / v6,             1000, 0,        1074.},
+        {"v6 ext header",  EthernetII() / ext6,           1000, 0,        1082.},
+        {"v4 short length", EthernetII() / v4,            0,    0,        60., 10},
+    };
+
+    for (const auto& c : cases) {
+        EthernetII out = c.link / TCP(80, 1234) / RawPDU(std::string(c.payload, 'x'));
+        TCP& tcp = out.rfind_pdu<TCP>();
+        tcp.seq(5000);
+        tcp.flags(TCP::ACK);
+        auto raw = out.serialize();
+        if (c.captured) raw.resize(std::min(raw.size(), c.captured));
+        if (c.ipLen) raw[17] = c.ipLen;
+        const EthernetII parsed(raw.data(), raw.size());
+
+        // The peer flow must exist, or the packet counts as one-directional.
+        FlowKey fk;
+        if (const IP* ip = parsed.find_pdu<IP>()) {
+            const uint32_t s = ip->src_addr(), d = ip->dst_addr();
+            std::memcpy(fk.srcIP.data(), &s, 4);
+            std::memcpy(fk.dstIP.data(), &d, 4);
+            fk.af = 4;
+        } else {
+            const IPv6Address s = v6.src_addr(), d = v6.dst_addr();
+            std::copy(s.begin(), s.end(), fk.srcIP.begin());
+            std::copy(d.begin(), d.end(), fk.dstIP.begin());
+            fk.af = 6;
+        }
+        fk.sport = 1234;
+        fk.dport = 80;
+        flows[fk.reversed()] = allocFlowRec();
+
+        process_packet(Packet(parsed, Timestamp(std::chrono::seconds(1))));
+
+        const auto it = flows.find(fk);
+        const bool ok = it != flows.end() && it->second->bytesSnt == c.frame
+                     && it->second->high_seq == (c.payload ? 5000 + c.payload : 0);
+        if (!ok) {
+            std::fprintf(stderr, "  %s: frame %g high_seq %u\n", c.name,
+                         it == flows.end() ? -1. : it->second->bytesSnt,
+                         it == flows.end() ? 0u : it->second->high_seq);
+        }
+        ASSERT_TRUE(ok);
+        for (auto& f : flows) freeFlowRec(f.second);
+        flows.clear();
+        flowCnt = 0;
+    }
+    offTm = saved_off;
+}
+REGISTER_TEST(test_process_packet_wire_sizes);
+
+/* -------------------------------------------------------------------------
  * Test runner
  * ---------------------------------------------------------------------- */
 

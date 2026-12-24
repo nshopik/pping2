@@ -116,7 +116,7 @@ pcaps:
 # Regenerate test/golden/ from test/pcaps/. The node column is stripped so
 # goldens match on any host.
 goldens: pping2
-	for p in dns-tcp-linux dns-tcp-windows mixed-with-retx; do \
+	for p in dns-tcp-linux dns-tcp-windows mixed-with-retx snaplen-144; do \
 	    for m in ts seq hybrid; do \
 	        ./pping2 -e --mode $$m -r test/pcaps/$$p.pcap 2>/dev/null \
 	            | awk '{$$11=""; gsub(/  +/, " "); print}' > test/golden/$$p.$$m.golden; \

@@ -5,7 +5,7 @@
 # Regenerate goldens with `make goldens` (after `make pcaps` if test/synth/ changed).
 . "$(dirname "$0")/lib.sh"
 
-for pcap in dns-tcp-linux dns-tcp-windows mixed-with-retx; do
+for pcap in dns-tcp-linux dns-tcp-windows mixed-with-retx snaplen-144; do
     for m in ts seq hybrid; do
         actual=$(mktemp)
         golden="$GOLDEN_DIR/$pcap.$m.golden"
@@ -31,6 +31,21 @@ for pair in dns-tcp-linux.ts dns-tcp-windows.seq; do
         pass "parity_$pair"
     else
         fail "parity_$pair" "$pair.golden differs from ${pair%.*}.hybrid.golden"
+    fi
+done
+
+# Truncating a capture must not change the byte fields or the RTT samples.
+FULL=$(mktemp)
+CUT=$(mktemp)
+trap 'rm -f "$FULL" "$CUT"' EXIT INT TERM
+for m in ts seq hybrid; do
+    "$PPING" -e --mode "$m" -r "$PCAPS_DIR/snaplen.pcap" 2>/dev/null > "$FULL"
+    "$PPING" -e --mode "$m" -r "$PCAPS_DIR/snaplen-144.pcap" 2>/dev/null > "$CUT"
+    if [ -s "$FULL" ] && cmp -s "$FULL" "$CUT"; then
+        pass "snaplen_same_as_full/$m"
+    else
+        fail "snaplen_same_as_full/$m" "truncated output differs from the full capture"
+        diff -u "$FULL" "$CUT" | head -40
     fi
 done
 
