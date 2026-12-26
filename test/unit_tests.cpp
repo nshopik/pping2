@@ -914,6 +914,63 @@ static void test_cleanUp_flush_all_drains_active_flows()
 }
 REGISTER_TEST(test_cleanUp_flush_all_drains_active_flows);
 
+static void test_cleanUp_slices_large_tables()
+{
+    const auto key = [](size_t i) {
+        return makeFlow4(10, 0, uint8_t(i >> 8), uint8_t(i), 10, 1, 0, 1,
+                         uint16_t(i >> 16), 80);
+    };
+    const auto addFlow = [&](size_t i, double last_tm) {
+        flowRec* fr = allocFlowRec();
+        fr->last_tm = last_tm;
+        flows[key(i)] = fr;
+        ++flowCnt;
+    };
+    const size_t nFlows = 3 * SWEEP_SLICE;
+    const size_t nTs = SWEEP_SLICE + 1;
+    const double saved_capTm = capTm;
+    tsTbl.clear();
+    flows.clear();
+    flowCnt = 0;
+    capTm = 1000.;
+
+    // Every other flow is idle, every timestamp entry is stale.
+    for (size_t i = 0; i < nFlows; ++i) addFlow(i, i % 2 ? 1000. : 1.);
+    for (size_t i = 0; i < nTs; ++i) tsTbl[TsKey{key(i), 1}] = tsInfo{1., 0., 0.};
+
+    // Entries added between slices must neither hide old ones nor extend the pass.
+    size_t added = 0;
+    for (int slice = 1; slice <= 3; ++slice) {
+        const size_t before = flows.size();
+        ASSERT_EQ(cleanUp(capTm), tsvalMaxAge / 3);
+        ASSERT_EQ(before - flows.size(), SWEEP_SLICE / 2);
+        ASSERT_EQ(tsTbl.size(), slice == 1 ? size_t(1) : size_t(0));
+        if (slice < 3) {
+            for (size_t i = 0; i < SWEEP_SLICE; ++i) addFlow(nFlows + added++, 1000.);
+        }
+    }
+    size_t idle = 0;
+    for (const auto& f : flows) idle += f.second->last_tm == 1.;
+    ASSERT_EQ(idle, size_t(0));
+    ASSERT_EQ(flows.size(), nFlows / 2 + added);
+    ASSERT_EQ(size_t(flowCnt), flows.size());
+
+    // A shutdown flush in mid-pass still drains everything.
+    cleanUp(capTm);
+    ASSERT_TRUE(flowsUnswept > 0);
+    cleanUp(capTm, /*flush_all=*/true);
+    ASSERT_EQ(flows.size(), size_t(0));
+    ASSERT_EQ(flowCnt, 0);
+
+    // Tables that fit in one slice are swept at once, a full interval apart.
+    for (size_t i = 0; i < SWEEP_SLICE; ++i) addFlow(i, 1.);
+    ASSERT_EQ(cleanUp(capTm), tsvalMaxAge);
+    ASSERT_EQ(flows.size(), size_t(0));
+
+    capTm = saved_capTm;
+}
+REGISTER_TEST(test_cleanUp_slices_large_tables);
+
 /* -------------------------------------------------------------------------
  * process_packet: sizes come from the IP length field
  * ---------------------------------------------------------------------- */
