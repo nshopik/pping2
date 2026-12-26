@@ -707,18 +707,35 @@ static void process_packet(const Packet& pkt)
     }
 }
 
-static void cleanUp(double n, bool flush_all = false)
+static constexpr size_t SWEEP_SLICE = 2048;  // max entries swept per table per call
+static size_t tsUnswept, flowsUnswept;       // entries left in the current pass
+static double sliceInt;                      // sec between slices of the current pass
+
+// Sweep the next slice of both tables, or all of both when flush_all is set.
+// Returns the capture time (sec) to wait before the next slice.
+//
+// Each table is swept from the back: erase() moves the last entry into the
+// hole, so the moved entry is always one this pass has seen or one added since.
+static double cleanUp(double n, bool flush_all = false)
 {
+    if (flush_all || (tsUnswept == 0 && flowsUnswept == 0)) {
+        tsUnswept = tsTbl.size();
+        flowsUnswept = flows.size();
+        const size_t most = std::max({tsUnswept, flowsUnswept, size_t(1)});
+        sliceInt = tsvalMaxAge / double((most + SWEEP_SLICE - 1) / SWEEP_SLICE);
+    }
+    const size_t slice = flush_all ? SIZE_MAX : SWEEP_SLICE;
+
     // erase entry if its TSval was seen more than tsvalMaxAge
     // seconds in the past.
-    for (auto it = tsTbl.begin(); it != tsTbl.end();) {
+    for (size_t i = std::min(slice, tsUnswept); i > 0; --i) {
+        auto it = tsTbl.begin() + --tsUnswept;
         if (capTm - std::abs(it->second.t) > tsvalMaxAge) {
-            it = tsTbl.erase(it);
-        } else {
-            ++it;
+            tsTbl.erase(it);
         }
     }
-    for (auto it = flows.begin(); it != flows.end();) {
+    for (size_t i = std::min(slice, flowsUnswept); i > 0; --i) {
+        auto it = flows.begin() + --flowsUnswept;
         flowRec* fr = it->second;
 
         // Shutdown flush, close, and idle all retire the flow; the age-cap
@@ -745,7 +762,7 @@ static void cleanUp(double n, bool flush_all = false)
             // Unlink peer's cached pointer before freeing to avoid dangling.
             if (fr->revFlowRec) fr->revFlowRec->revFlowRec = nullptr;
             freeFlowRec(fr);
-            it = flows.erase(it);
+            flows.erase(it);
             flowCnt--;
             continue;
         }
@@ -765,8 +782,8 @@ static void cleanUp(double n, bool flush_all = false)
             fr->retx_flag       = false;
             ++seqStale;
         }
-        ++it;
     }
+    return sliceInt;
 }
 
 static std::string getFQDN()
@@ -1261,8 +1278,7 @@ int main(int argc, char* const* argv)
 
         }
         if (capTm >= nxtClean) {
-            cleanUp(capTm);  // get rid of stale entries
-            nxtClean = capTm + tsvalMaxAge;
+            nxtClean = capTm + cleanUp(capTm);  // get rid of stale entries
         }
     }
 
