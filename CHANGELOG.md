@@ -16,6 +16,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
+- `-c` stops after N packets when periodic summaries are on, and the `capture-time` line counts all packets since start.
 - The ClickHouse loader no longer aborts when `/etc/default/pping2` is absent.
 - Source tarballs without `.git` report the correct version in `-V` and the `--help` banner.
 - SIGINT and SIGTERM stop a live capture on a link with no matching traffic.

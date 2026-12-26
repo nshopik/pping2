@@ -1236,10 +1236,10 @@ int main(int argc, char* const* argv)
         ++totalPkts;
 
         if ((time_to_run > 0. && capTm - startm >= time_to_run) ||
-            (maxPackets > 0 && pktCnt >= maxPackets)) {
+            (maxPackets > 0 && totalPkts >= maxPackets)) {
             printSummary();
             std::cerr << "capture-time: " << (capTm - startm)
-                      << "s, " << pktCnt << " packets\n";
+                      << "s, " << totalPkts << " packets\n";
             break;
         }
         if (capTm >= nxtSum && sumInt) {
