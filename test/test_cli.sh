@@ -93,4 +93,13 @@ else
     fail "cli_f_overrides_env" "rows=$OVER (expected >0; -f must win over env)"
 fi
 
+# 11. -c counts packets since start, not since the last summary
+CNT_ERR=$(PPING_FILTER= "$PPING" -a -v --sumInt 0.000001 -c 10 -r "$DNSPCAP" 2>&1 >/dev/null)
+if echo "$CNT_ERR" | grep -qE '^capture-time: .*s, 10 packets$' &&
+   echo "$CNT_ERR" | grep -q '^wall-clock: .*, 10 packets,'; then
+    pass "count_limit_with_summaries"
+else
+    fail "count_limit_with_summaries" "expected to stop at 10 packets; got: $(echo "$CNT_ERR" | grep -E '^(capture-time|wall-clock):')"
+fi
+
 summary test_cli
