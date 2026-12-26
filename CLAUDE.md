@@ -23,10 +23,12 @@ first.
   uncommitted.
 - `make bench` output goes in an issue body, never in a repo file.
 
+## Doc conventions
+
+Decision records, specs, ROADMAP: `docs/CONVENTIONS.md`. Read the records touching your area first.
+
 ## Doc rules
 
-- Specs and decision records: `docs/CONVENTIONS.md`. Read the records touching
-  your area first.
 - Detail the code doesn't show goes in the commit, spec or a topic doc (such
   as `clickhouse.md`), never in module docs.
 - A fact the code and paths don't show has one reference doc, updated in the
