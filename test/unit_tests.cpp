@@ -1109,6 +1109,25 @@ static void test_process_packet_wire_sizes()
 REGISTER_TEST(test_process_packet_wire_sizes);
 
 /* -------------------------------------------------------------------------
+ * Tests: captureLine
+ * ---------------------------------------------------------------------- */
+
+static void test_capture_line()
+{
+    struct pcap_stat ps{};
+    ASSERT_STR_EQ(captureLine(ps, false),
+                  "capture: 0 recv, 0 drop, 0 ifdrop (0.0% loss)\n");
+    ps.ps_recv = 1000;
+    ps.ps_drop = 250;
+    ps.ps_ifdrop = 3;
+    ASSERT_STR_EQ(captureLine(ps, false),
+                  "capture: 1000 recv, 250 drop, 3 ifdrop (25.0% loss)\n");
+    ASSERT_STR_EQ(captureLine(ps, true),
+                  "capture: 1000 recv, 250 drop, 3 ifdrop (25.0% loss of all interface packets)\n");
+}
+REGISTER_TEST(test_capture_line);
+
+/* -------------------------------------------------------------------------
  * Test runner
  * ---------------------------------------------------------------------- */
 

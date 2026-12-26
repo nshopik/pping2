@@ -1038,6 +1038,25 @@ static void printSummary()
     flowsDropped = 0;
 }
 
+// BPF devices (BSD, macOS) count packets in ps_recv before the capture filter runs.
+#ifdef __linux__
+static constexpr bool RECV_BEFORE_FILTER = false;
+#else
+static constexpr bool RECV_BEFORE_FILTER = true;
+#endif
+
+static std::string captureLine(const struct pcap_stat& ps, bool recvBeforeFilter)
+{
+    // ps_recv already includes ps_drop.
+    double lossPct = ps.ps_recv ? 100.0 * ps.ps_drop / ps.ps_recv : 0.0;
+    char buf[128];
+    snprintf(buf, sizeof(buf),
+             "capture: %u recv, %u drop, %u ifdrop (%.1f%% loss%s)\n",
+             ps.ps_recv, ps.ps_drop, ps.ps_ifdrop, lossPct,
+             recvBeforeFilter ? " of all interface packets" : "");
+    return buf;
+}
+
 static struct option opts[] = {
     { "interface", required_argument, nullptr, 'i' },
     { "read",      required_argument, nullptr, 'r' },
@@ -1386,13 +1405,7 @@ int main(int argc, char* const* argv)
         // Value-initialized: libpcap fills only the fields it knows.
         struct pcap_stat ps{};
         if (pcap_stats(snif->get_pcap_handle(), &ps) == 0) {
-            // u_int operands; promote or the ratio truncates to 0.
-            unsigned long long denom =
-                (unsigned long long)ps.ps_recv + ps.ps_drop;
-            double lossPct = denom ? 100.0 * ps.ps_drop / denom : 0.0;
-            fprintf(stderr,
-                    "capture: %u recv, %u drop, %u ifdrop (%.1f%% loss)\n",
-                    ps.ps_recv, ps.ps_drop, ps.ps_ifdrop, lossPct);
+            std::cerr << captureLine(ps, RECV_BEFORE_FILTER);
         }
     }
 
