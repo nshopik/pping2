@@ -44,16 +44,15 @@ sudo systemctl enable --now pping2
 
 ### From a binary tarball
 
-Download `pping2-<version>-macos-<arch>.tar.gz` (or, on aarch64 Linux,
-`pping2-<version>-linux-aarch64-musl-static.tar.gz` for a fully static
-build) from [Releases](https://github.com/nshopik/pping2/releases), extract,
-then:
+For aarch64 Linux, download the fully static
+`pping2-<version>-linux-aarch64-musl-static.tar.gz` from
+[Releases](https://github.com/nshopik/pping2/releases), then:
 
 ```sh
-tar xzf pping2-<version>-macos-arm64.tar.gz
-cd pping2-<version>-macos-arm64
+tar xzf pping2-<version>-linux-aarch64-musl-static.tar.gz
+cd pping2-<version>-linux-aarch64-musl-static
 sudo make install              # binary + setcap
-sudo make install-all          # binary + systemd + ClickHouse loader (Linux)
+sudo make install-all          # binary + systemd + ClickHouse loader
 ```
 
 ### From source

@@ -9,7 +9,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## Unreleased
 
-## v1.2.5 — 2026-12-26
+## v1.2.5 — 2026-12-27
 
 ### Added
 
@@ -23,6 +23,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   longer pause for tens of milliseconds every 10 seconds.
 - On macOS and BSD, the `capture:` line ends with `(<x>% loss of all interface packets)` instead
   of `(<x>% loss)`.
+- Releases no longer include a macOS tarball, so macOS users build pping2 from source.
 
 ### Fixed
 

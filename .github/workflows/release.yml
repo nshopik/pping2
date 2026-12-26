@@ -131,41 +131,6 @@ jobs:
           name: deb-${{ matrix.distro }}-${{ matrix.arch }}
           path: pping2_*.deb
 
-  # macOS builds produce tar.gz only (no systemd/cron on macOS).
-  # Intel (amd64) dropped — macos-13 runners are unreliable and Intel Macs are 6+ years old.
-  build-macos:
-    runs-on: macos-15
-    env:
-      ARCH: arm64
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Install libtins
-        run: brew install libtins
-
-      - name: Set version
-        id: ver
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Build pping2
-        run: make LIBTINS="$(brew --prefix libtins)"
-
-      - name: Build tarball
-        env:
-          VERSION: ${{ steps.ver.outputs.VERSION }}
-        run: |
-          STAGING="pping2-${VERSION}-macos-${ARCH}"
-          mkdir "$STAGING"
-          cp pping2 Makefile README.md clickhouse.md LICENSE "$STAGING/"
-          cp -r contrib "$STAGING/"
-          tar czf "pping2-${VERSION}-macos-${ARCH}.tar.gz" "$STAGING"
-
-      - name: Upload tarball
-        uses: actions/upload-artifact@v7
-        with:
-          name: tarball-macos-arm64
-          path: pping2-*-macos-*.tar.gz
-
   # Static musl build — drop-in binary for OpenWrt and other musl systems.
   # Statically links libtins, libpcap, and musl libc itself; no shared lib
   # deps and no PT_INTERP. Built inside an Alpine container via docker so
@@ -212,7 +177,7 @@ jobs:
 
   # publish blocks on all build legs — a failing build prevents any release.
   publish:
-    needs: [build-deb, build-macos, build-musl-static]
+    needs: [build-deb, build-musl-static]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -239,5 +204,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --generate-notes \
             pping2_*.deb \
-            pping2-*-linux-*-musl-static.tar.gz \
-            pping2-*-macos-*.tar.gz
+            pping2-*-linux-*-musl-static.tar.gz
