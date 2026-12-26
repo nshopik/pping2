@@ -15,6 +15,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <pcap.h>
+#include <unistd.h>
 
 /* -------------------------------------------------------------------------
  * Minimal test framework
@@ -60,12 +62,33 @@ static const char* g_current_test = nullptr;
         } \
     } while (0)
 
+// Stands in for pcap_stats(), which fails on a savefile.
+static struct pcap_stat fakeStats;
+static int fakeStatsResult = 0;
+static int fake_pcap_stats(pcap_t*, struct pcap_stat* ps)
+{
+    *ps = fakeStats;
+    return fakeStatsResult;
+}
+
+// Stands in for alarm(), whose signal would kill the test runner.
+static unsigned alarmSeconds = 0;
+static unsigned fake_alarm(unsigned seconds)
+{
+    alarmSeconds = seconds;
+    return 0;
+}
+
 /* -------------------------------------------------------------------------
  * Pull in pping.cpp with its main() renamed so it doesn't conflict.
  * ---------------------------------------------------------------------- */
 #define main pping_main
+#define pcap_stats fake_pcap_stats
+#define alarm fake_alarm
 #include "../pping.cpp"
 #include "tins/loopback.h"
+#undef alarm
+#undef pcap_stats
 #undef main
 
 /* -------------------------------------------------------------------------
@@ -977,8 +1000,9 @@ REGISTER_TEST(test_cleanUp_slices_large_tables);
  * process_packet: sizes come from the IP length field
  * ---------------------------------------------------------------------- */
 
-// Read one frame back through the capture path, truncated to caplen bytes.
-static Packet replay(int linkType, const PDU::serialization_type& raw, size_t caplen)
+// A rewound savefile that holds count copies of one frame, truncated to caplen bytes.
+static FILE* makeSavefile(int linkType, const PDU::serialization_type& raw, size_t caplen,
+                          int count = 1)
 {
     FILE* fp = std::tmpfile();
     pcap_t* dead = pcap_open_dead(linkType, 65535);
@@ -986,10 +1010,18 @@ static Packet replay(int linkType, const PDU::serialization_type& raw, size_t ca
     h.ts.tv_sec = 1;
     h.caplen = caplen;
     h.len = raw.size();
-    pcap_dump(reinterpret_cast<u_char*>(pcap_dump_fopen(dead, fp)), &h, raw.data());
+    u_char* dumper = reinterpret_cast<u_char*>(pcap_dump_fopen(dead, fp));
+    while (count-- > 0) pcap_dump(dumper, &h, raw.data());
     pcap_close(dead);
     std::rewind(fp);
-    FileSniffer sniffer(fp, SnifferConfiguration());  // closes fp
+    return fp;
+}
+
+// Read one frame back through the capture path, truncated to caplen bytes.
+static Packet replay(int linkType, const PDU::serialization_type& raw, size_t caplen)
+{
+    FileSniffer sniffer(makeSavefile(linkType, raw, caplen),
+                        SnifferConfiguration());  // closes the file
     sniffer.set_pcap_sniffing_method(readPackets<pcap_loop>);
     Packet pkt = sniffer.next_packet();
     parsePending = false;
@@ -1114,18 +1146,75 @@ REGISTER_TEST(test_process_packet_wire_sizes);
 
 static void test_capture_line()
 {
-    struct pcap_stat ps{};
-    ASSERT_STR_EQ(captureLine(ps, false),
+    CaptureTotals totals;
+    ASSERT_STR_EQ(captureLine(totals, false),
                   "capture: 0 recv, 0 drop, 0 ifdrop (0.0% loss)\n");
-    ps.ps_recv = 1000;
-    ps.ps_drop = 250;
-    ps.ps_ifdrop = 3;
-    ASSERT_STR_EQ(captureLine(ps, false),
+    const auto read = [&totals](u_int recv, u_int drop, u_int ifdrop) {
+        struct pcap_stat ps{};
+        ps.ps_recv = recv;
+        ps.ps_drop = drop;
+        ps.ps_ifdrop = ifdrop;
+        totals.add(ps);
+    };
+    read(1000, 250, 3);
+    ASSERT_STR_EQ(captureLine(totals, false),
                   "capture: 1000 recv, 250 drop, 3 ifdrop (25.0% loss)\n");
-    ASSERT_STR_EQ(captureLine(ps, true),
+    ASSERT_STR_EQ(captureLine(totals, true),
                   "capture: 1000 recv, 250 drop, 3 ifdrop (25.0% loss of all interface packets)\n");
+
+    // Every counter wraps, received twice.
+    read(4000000000u, 2000000000u, 4294967295u);
+    read(3705032704u, 4000000000u, 4u);  // 8e9 recv, 4e9 drop
+    read(3410065408u, 705032704u, 4u);   // 12e9 recv, 5e9 drop
+    ASSERT_STR_EQ(captureLine(totals, false),
+                  "capture: 12000000000 recv, 5000000000 drop, 4294967300 ifdrop (41.7% loss)\n");
 }
 REGISTER_TEST(test_capture_line);
+
+static void test_periodic_capture_stats()
+{
+    static const struct {
+        u_int recv, drop, ifdrop;
+        int result;
+        uint64_t totalRecv, totalDrop, totalIfdrop;
+    } cases[] = {
+        {4000000000u, 3000000000u, 4294967295u, 0, 4000000000u, 3000000000u, 4294967295u},
+        // Every counter wraps.
+        {705032704u, 5032704u, 4u, 0, 5000000000u, 4300000000u, 4294967300u},
+        // A failed read leaves the totals alone.
+        {800000000u, 6000000u, 5u, PCAP_ERROR, 5000000000u, 4300000000u, 4294967300u},
+    };
+    const PDU::serialization_type raw(64);
+    char errbuf[PCAP_ERRBUF_SIZE];
+    pcap_t* handle = pcap_fopen_offline(
+        makeSavefile(DLT_EN10MB, raw, raw.size(), std::size(cases)), errbuf);  // closes the file
+
+    captureTotals = {};
+    for (const auto& c : cases) {
+        fakeStats = {};
+        fakeStats.ps_recv = c.recv;
+        fakeStats.ps_drop = c.drop;
+        fakeStats.ps_ifdrop = c.ifdrop;
+        fakeStatsResult = c.result;
+
+        alarmSeconds = 0;
+        handleAlarm(SIGALRM);
+        const int received = dispatchLivePackets(
+            handle, 1, [](u_char*, const pcap_pkthdr*, const u_char*) {}, nullptr);
+
+        ASSERT_EQ(received, 1);
+        ASSERT_EQ(alarmSeconds, STATS_PERIOD_S);
+        ASSERT_EQ(statsDue, 0);
+        ASSERT_EQ(captureTotals.recv, c.totalRecv);
+        ASSERT_EQ(captureTotals.drop, c.totalDrop);
+        ASSERT_EQ(captureTotals.ifdrop, c.totalIfdrop);
+    }
+
+    pcap_close(handle);
+    captureTotals = {};
+    statsDue = 0;
+}
+REGISTER_TEST(test_periodic_capture_stats);
 
 /* -------------------------------------------------------------------------
  * Test runner

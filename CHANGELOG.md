@@ -33,6 +33,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   truncated.
 - pping2 measures IPv6 packets longer than the captured bytes instead of skipping them.
 - The loss percentage in the `capture:` line no longer counts dropped packets twice.
+- The `capture:` line shows correct counts and loss on captures of more than 2^32 packets.
 
 ## v1.2.4 — 2026-07-21
 

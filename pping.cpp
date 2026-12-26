@@ -837,7 +837,7 @@ static std::string localAddrOf(const std::string& ifname)
 static pcap_t* captureHandle = nullptr;  // set once before the handlers are installed
 
 // pcap_breakloop() only sets a flag (and on Linux writes an eventfd), so it is
-// async-signal-safe; it wakes a blocking pcap_loop on a link with no traffic.
+// async-signal-safe; it stops a pcap_loop on a file with no matching packets.
 static void handleSignal(int)
 {
     stopRequested = 1;
@@ -882,10 +882,47 @@ static void reopenLogfileIfRequested()
 
 static constexpr int CAPTURE_TIMEOUT_MS = 250;
 
+// Each 32-bit pcap_stat counter must advance by less than 2^32 in this time.
+static constexpr unsigned STATS_PERIOD_S = 1;
+
+// 64-bit totals of the wrapping pcap_stat counters.
+struct CaptureTotals {
+    uint64_t recv = 0;
+    uint64_t drop = 0;
+    uint64_t ifdrop = 0;
+    struct pcap_stat last{};
+
+    void add(const struct pcap_stat& ps)
+    {
+        recv += uint32_t(ps.ps_recv - last.ps_recv);
+        drop += uint32_t(ps.ps_drop - last.ps_drop);
+        ifdrop += uint32_t(ps.ps_ifdrop - last.ps_ifdrop);
+        last = ps;
+    }
+};
+static CaptureTotals captureTotals;
+
+static volatile sig_atomic_t statsDue = 0;
+static void handleAlarm(int) { statsDue = 1; }
+
+static bool readCaptureStats(pcap_t* handle)
+{
+    // Value-initialized: libpcap fills only the fields it knows.
+    struct pcap_stat ps{};
+    if (pcap_stats(handle, &ps) != 0) return false;
+    captureTotals.add(ps);
+    return true;
+}
+
 static int dispatchLivePackets(pcap_t* handle, int count, pcap_handler callback, u_char* user)
 {
     while (!stopRequested) {
         reopenLogfileIfRequested();
+        if (statsDue) {
+            statsDue = 0;
+            readCaptureStats(handle);
+            alarm(STATS_PERIOD_S);
+        }
         int received = pcap_dispatch(handle, count, callback, user);
         if (received != 0) return received;
 
@@ -1045,14 +1082,14 @@ static constexpr bool RECV_BEFORE_FILTER = false;
 static constexpr bool RECV_BEFORE_FILTER = true;
 #endif
 
-static std::string captureLine(const struct pcap_stat& ps, bool recvBeforeFilter)
+static std::string captureLine(const CaptureTotals& totals, bool recvBeforeFilter)
 {
-    // ps_recv already includes ps_drop.
-    double lossPct = ps.ps_recv ? 100.0 * ps.ps_drop / ps.ps_recv : 0.0;
-    char buf[128];
+    // recv already includes drop.
+    double lossPct = totals.recv ? 100.0 * totals.drop / totals.recv : 0.0;
+    char buf[160];
     snprintf(buf, sizeof(buf),
-             "capture: %u recv, %u drop, %u ifdrop (%.1f%% loss%s)\n",
-             ps.ps_recv, ps.ps_drop, ps.ps_ifdrop, lossPct,
+             "capture: %" PRIu64 " recv, %" PRIu64 " drop, %" PRIu64 " ifdrop (%.1f%% loss%s)\n",
+             totals.recv, totals.drop, totals.ifdrop, lossPct,
              recvBeforeFilter ? " of all interface packets" : "");
     return buf;
 }
@@ -1273,14 +1310,11 @@ int main(int argc, char* const* argv)
         try {
             if (liveInp) {
                 snif = new Sniffer(fname, config);
-                snif->set_pcap_sniffing_method(readPackets<pcap_loop>);
-                if (!logfilePath.empty()) {
-                    char errbuf[PCAP_ERRBUF_SIZE];
-                    if (pcap_setnonblock(snif->get_pcap_handle(), 1, errbuf) < 0) {
-                        throw std::runtime_error(errbuf);
-                    }
-                    snif->set_pcap_sniffing_method(readPackets<dispatchLivePackets>);
+                char errbuf[PCAP_ERRBUF_SIZE];
+                if (pcap_setnonblock(snif->get_pcap_handle(), 1, errbuf) < 0) {
+                    throw std::runtime_error(errbuf);
                 }
+                snif->set_pcap_sniffing_method(readPackets<dispatchLivePackets>);
                 fprintf(stderr, "pping2 %s capturing on %s\n",
                         PPING_VERSION, fname.c_str());
                 if (filtLocal) {
@@ -1338,8 +1372,8 @@ int main(int argc, char* const* argv)
 
     // Catch Ctrl+C and SIGTERM so the loop exits cleanly. In file mode this
     // lets the wall-clock summary still print after an interrupted long
-    // replay. The flag alone is only checked per packet; pcap_breakloop()
-    // makes libpcap return on a link with no matching traffic.
+    // replay. There the flag alone is only checked per matching packet;
+    // pcap_breakloop() makes libpcap return from a file with none.
     captureHandle = snif->get_pcap_handle();
     struct sigaction sa{};
     sa.sa_handler = handleSignal;
@@ -1353,6 +1387,14 @@ int main(int argc, char* const* argv)
         sahup.sa_handler = handleSighup;
         sigemptyset(&sahup.sa_mask);
         sigaction(SIGHUP, &sahup, nullptr);
+    }
+    if (liveInp) {
+        struct sigaction saalrm{};
+        saalrm.sa_handler = handleAlarm;
+        saalrm.sa_flags = SA_RESTART;  // stdio drops output on EINTR
+        sigemptyset(&saalrm.sa_mask);
+        sigaction(SIGALRM, &saalrm, nullptr);
+        alarm(STATS_PERIOD_S);
     }
     // Ignore SIGPIPE so a closed downstream pipe (e.g. `pping ... | head`)
     // doesn't kill us before the wall-clock summary prints. Writes to the
@@ -1401,12 +1443,8 @@ int main(int argc, char* const* argv)
     // TPACKET_V3, so a sub-second microburst can be lost without showing here.
     // ps_ifdrop is reported raw, not folded into the percentage: most Linux NIC
     // drivers never increment it, so "0 ifdrop" means unreported.
-    if (liveInp) {
-        // Value-initialized: libpcap fills only the fields it knows.
-        struct pcap_stat ps{};
-        if (pcap_stats(snif->get_pcap_handle(), &ps) == 0) {
-            std::cerr << captureLine(ps, RECV_BEFORE_FILTER);
-        }
+    if (liveInp && readCaptureStats(snif->get_pcap_handle())) {
+        std::cerr << captureLine(captureTotals, RECV_BEFORE_FILTER);
     }
 
     // Wall-clock is the replay-throughput benchmark. Live capture is bounded
