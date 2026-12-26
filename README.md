@@ -222,7 +222,7 @@ in aggregate mode).
 | `minRTT` / `min_rtt` | Minimum RTT observed for this flow. (`min_rtt` in `-a` output.) |
 | `n_samples` | Count of RTT matches in this aggregate window. |
 | `fBytes` | Total bytes through the capture point on this flow direction. |
-| `dBytes` | Bytes departed when this RTT's timestamp was recorded. |
+| `dBytes` | Bytes departed when this RTT's timestamp was recorded. 0 on `s`-tagged (SEQ path) samples. |
 | `pBytes` | Bytes since the previous RTT sample on this flow. |
 | `srcIP`/`sport` | TCP source. |
 | `dstIP`/`dport` | TCP destination. |
