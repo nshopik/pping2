@@ -19,6 +19,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - pping2 keeps the memory of expired flows for reuse instead of returning it to the system.
 - pping2 expires old flows and timestamps in small steps, so captures with millions of flows no
   longer pause for tens of milliseconds every 10 seconds.
+- On macOS and BSD, the `capture:` line ends with `(<x>% loss of all interface packets)` instead
+  of `(<x>% loss)`.
 
 ### Fixed
 
@@ -30,6 +32,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - SEQ-path RTT samples no longer end early at an ACK for part of a segment whose capture was
   truncated.
 - pping2 measures IPv6 packets longer than the captured bytes instead of skipping them.
+- The loss percentage in the `capture:` line no longer counts dropped packets twice.
 
 ## v1.2.4 — 2026-07-21
 
