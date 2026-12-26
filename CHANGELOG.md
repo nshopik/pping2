@@ -9,6 +9,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## Unreleased
 
+## v1.2.5 — 2026-12-26
+
 ### Added
 
 - The summary line shows how many packets could not be parsed, as `<n> malformed`.
