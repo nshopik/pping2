@@ -102,4 +102,18 @@ else
     fail "count_limit_with_summaries" "expected to stop at 10 packets; got: $(echo "$CNT_ERR" | grep -E '^(capture-time|wall-clock):')"
 fi
 
+# 12. packets libtins rejects are counted once in the summaries, even after the
+# last parsed packet; -q still silences them.
+for args in "" "-c 12 -v" "-v --sumInt 0.000001" "-v" -q; do
+    case $args in -q|-c*) want=0 ;; *) want=1 ;; esac
+    # shellcheck disable=SC2086  # $args is a word list
+    GOT=$(PPING_FILTER= "$PPING" $args -r "$PCAPS_DIR/malformed.pcap" 2>&1 >/dev/null \
+          | sed -n 's/^.* flows, .* \([0-9]*\) malformed, .*$/\1/p' | awk '{s+=$1} END {print s+0}')
+    if [ "$GOT" -eq "$want" ]; then
+        pass "malformed_count/$args"
+    else
+        fail "malformed_count/$args" "expected $want, got $GOT"
+    fi
+done
+
 summary test_cli

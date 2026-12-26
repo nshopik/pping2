@@ -5,7 +5,7 @@
 # Regenerate goldens with `make goldens` (after `make pcaps` if test/synth/ changed).
 . "$(dirname "$0")/lib.sh"
 
-for pcap in dns-tcp-linux dns-tcp-windows mixed-with-retx snaplen-144; do
+for pcap in dns-tcp-linux dns-tcp-windows mixed-with-retx snaplen-144 snaplen6-144; do
     for m in ts seq hybrid; do
         actual=$(mktemp)
         golden="$GOLDEN_DIR/$pcap.$m.golden"
@@ -38,15 +38,19 @@ done
 FULL=$(mktemp)
 CUT=$(mktemp)
 trap 'rm -f "$FULL" "$CUT"' EXIT INT TERM
-for m in ts seq hybrid; do
-    "$PPING" -e --mode "$m" -r "$PCAPS_DIR/snaplen.pcap" 2>/dev/null > "$FULL"
-    "$PPING" -e --mode "$m" -r "$PCAPS_DIR/snaplen-144.pcap" 2>/dev/null > "$CUT"
-    if [ -s "$FULL" ] && cmp -s "$FULL" "$CUT"; then
-        pass "snaplen_same_as_full/$m"
-    else
-        fail "snaplen_same_as_full/$m" "truncated output differs from the full capture"
-        diff -u "$FULL" "$CUT" | head -40
-    fi
+for p in snaplen snaplen6; do
+    for args in "-e --mode ts" "-e --mode seq" "-e --mode hybrid" -a; do
+        # shellcheck disable=SC2086  # $args is a word list
+        "$PPING" $args -r "$PCAPS_DIR/$p.pcap" 2>/dev/null > "$FULL"
+        # shellcheck disable=SC2086
+        "$PPING" $args -r "$PCAPS_DIR/$p-144.pcap" 2>/dev/null > "$CUT"
+        if [ -s "$FULL" ] && cmp -s "$FULL" "$CUT"; then
+            pass "${p}_same_as_full/${args##* }"
+        else
+            fail "${p}_same_as_full/${args##* }" "truncated output differs from the full capture"
+            diff -u "$FULL" "$CUT" | head -40
+        fi
+    done
 done
 
 summary test_seq
