@@ -7,7 +7,7 @@
 . "$(dirname "$0")/lib.sh"
 
 # 1-4. Per-fixture golden diff. Strip col 8 (node/hostname) for portability.
-for pcap in dns-tcp-linux dns-tcp-windows mixed-with-retx snaplen-144; do
+for pcap in dns-tcp-linux dns-tcp-windows mixed-with-retx snaplen-144 snaplen6-144; do
     actual=$(mktemp)
     golden="$GOLDEN_DIR/$pcap.aggregate.golden"
     "$PPING" -a -r "$PCAPS_DIR/$pcap.pcap" 2>/dev/null \
@@ -23,7 +23,7 @@ for pcap in dns-tcp-linux dns-tcp-windows mixed-with-retx snaplen-144; do
 done
 
 # 5. Cross-mode invariant: sum(n_samples in -a) == row count in -e for the same pcap.
-for pcap in dns-tcp-linux dns-tcp-windows mixed-with-retx snaplen-144; do
+for pcap in dns-tcp-linux dns-tcp-windows mixed-with-retx snaplen-144 snaplen6-144; do
     e_rows=$("$PPING" -e -r "$PCAPS_DIR/$pcap.pcap" 2>/dev/null | wc -l | tr -d ' ')
     a_sum=$("$PPING" -a -r "$PCAPS_DIR/$pcap.pcap" 2>/dev/null \
             | awk '{s+=$3} END {print s+0}')

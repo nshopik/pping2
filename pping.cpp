@@ -84,8 +84,10 @@
 #include <cmath>
 #include <algorithm>
 #include <array>
+#include <vector>
 #include <cstring>
 #include "tins/tins.h"
+#include "tins/constants.h"
 
 // CRC32C hardware intrinsic wrapper — one per arch.
 // Allows a single unrolled loop in CRC32Hash to serve both x86_64 and aarch64.
@@ -295,6 +297,10 @@ static bool machineReadable = false;         // machine or human readable output
 static bool extendedMachineOutput = false;   // extended machine output with all fields
 static double capTm, startm;        // (in seconds)
 static int pktCnt, not_tcp, no_TS, not_v4or6, uniDir;
+static int malformed;               // packets libtins failed to parse
+static bool parsePending = false;   // libtins got a packet, main loop has not
+static uint32_t ipv6WirePayload = 0; // current packet's IPv6 payload length
+                                     // before clampIPv6() lowered it, else 0
 static std::string node;            // FQDN hostname of this capture node
 static std::string localIP;         // ignore pp through this address (display form)
 static std::array<uint8_t, 16> localIPBytes{}; // packed form for hot-path compare
@@ -499,7 +505,8 @@ static void process_packet(const Packet& pkt)
         std::copy(da.begin(), da.end(), fk.dstIP.begin());
         fk.af = 6;
         ipPdu = ipv6;
-        ipLen = ipv6->payload_length() ? 40u + ipv6->payload_length() : 0u;
+        const uint32_t payload = ipv6WirePayload ? ipv6WirePayload : ipv6->payload_length();
+        ipLen = payload ? 40u + payload : 0u;
     } else {
         not_v4or6++;
         return;
@@ -897,6 +904,75 @@ static int dispatchLivePackets(pcap_t* handle, int count, pcap_handler callback,
     return PCAP_ERROR_BREAK;
 }
 
+// libtins rejects an IPv6 packet whose payload length exceeds the captured
+// bytes. Returns bytes, or for such a truncated packet a copy with the length
+// lowered, valid until the next call. A length beyond the frame stays rejected.
+static const u_char* clampIPv6(int linkType, const pcap_pkthdr& h, const u_char* bytes)
+{
+    ipv6WirePayload = 0;
+    if (h.caplen >= h.len) return bytes;
+
+    const auto be16 = [bytes](size_t at) { return uint32_t(bytes[at] << 8 | bytes[at + 1]); };
+    size_t ip = 0;
+    switch (linkType) {
+    case DLT_RAW:
+        break;
+    case DLT_NULL:
+        ip = 4;
+        break;
+    case DLT_EN10MB:
+    case DLT_LINUX_SLL: {
+        // The EtherType is the last field of the link header and of each VLAN tag.
+        ip = linkType == DLT_EN10MB ? 14 : 16;
+        uint32_t type = 0;
+        while (ip <= h.caplen) {
+            type = be16(ip - 2);
+            if (type != Constants::Ethernet::VLAN && type != Constants::Ethernet::QINQ &&
+                type != Constants::Ethernet::OLD_QINQ) break;
+            ip += 4;
+        }
+        if (type != Constants::Ethernet::IPV6) return bytes;
+        break;
+    }
+    default:
+        return bytes;
+    }
+
+    if (h.caplen < ip + 40 || bytes[ip] >> 4 != 6) return bytes;
+    const uint32_t payload = be16(ip + 4);
+    const uint32_t captured = h.caplen - ip - 40;
+    if (payload <= captured || payload > h.len - ip - 40) return bytes;
+
+    static std::vector<u_char> copy;
+    copy.assign(bytes, bytes + h.caplen);
+    copy[ip + 4] = captured >> 8;
+    copy[ip + 5] = captured & 0xff;
+    ipv6WirePayload = payload;
+    return copy.data();
+}
+
+// libtins sniffing method: reads with Read, clamps each packet before libtins
+// parses it and counts the ones libtins rejects.
+template<BaseSniffer::PcapSniffingMethod Read>
+static int readPackets(pcap_t* handle, int count, pcap_handler callback, u_char* user)
+{
+    // After a rejected packet libtins reads again without returning to the main loop.
+    if (parsePending) {
+        ++malformed;
+        parsePending = false;
+    }
+    struct Parser {
+        int linkType;
+        pcap_handler callback;
+        u_char* user;
+    } parser{pcap_datalink(handle), callback, user};
+    return Read(handle, count, [](u_char* p, const pcap_pkthdr* h, const u_char* bytes) {
+        const auto& to = *reinterpret_cast<const Parser*>(p);
+        parsePending = true;
+        to.callback(to.user, h, clampIPv6(to.linkType, *h, bytes));
+    }, reinterpret_cast<u_char*>(&parser));
+}
+
 // Drop root after the packet socket / pcap file is open. The packet loop
 // then parses untrusted bytes (network or pcap) through libtins as an
 // unprivileged user, so a parse-time memory bug cannot pivot to root.
@@ -931,6 +1007,7 @@ static inline std::string printnz(int v, const char *s) {
     return (v > 0? std::to_string(v) + s : "");
 }
 
+// Print the counters and restart them for the next period.
 static void printSummary()
 {
     std::cerr << flowCnt << " flows, "
@@ -939,6 +1016,7 @@ static void printSummary()
                  printnz(uniDir, " uni-directional, ") +
                  printnz(not_tcp, " not TCP, ") +
                  printnz(not_v4or6, " not v4 or v6, ") +
+                 printnz(malformed, " malformed, ") +
                  printnz(tsDropped, " tsTbl drops, ") +
                  printnz(seqSamples, " seq samples, ") +
                  printnz(seqKarnDrops, " seq karn drops, ") +
@@ -946,6 +1024,18 @@ static void printSummary()
                  printnz(aggregatedRows, " aggregated rows, ") +
                  printnz(flowsDropped, " flows dropped (cap), ") +
                  "\n";
+    pktCnt = 0;
+    no_TS = 0;
+    uniDir = 0;
+    not_tcp = 0;
+    not_v4or6 = 0;
+    malformed = 0;
+    tsDropped = 0;
+    seqSamples = 0;
+    seqKarnDrops = 0;
+    seqStale = 0;
+    aggregatedRows = 0;
+    flowsDropped = 0;
 }
 
 static struct option opts[] = {
@@ -1024,6 +1114,8 @@ static void help(const char* pname) {
 "  -v|--verbose       print summary reports to stderr every sumInt (10) seconds.\n"
 "                     Summaries are on by default for live capture (-i) and off\n"
 "                     by default for pcap replay (-r); -v forces them on for -r.\n"
+"                     A last summary is printed at exit, for -r without -v too,\n"
+"                     if packets were malformed since the previous summary.\n"
 "\n"
 "  -l|--showLocal     show RTTs through local host applications\n"
 "\n"
@@ -1162,12 +1254,13 @@ int main(int argc, char* const* argv)
         try {
             if (liveInp) {
                 snif = new Sniffer(fname, config);
+                snif->set_pcap_sniffing_method(readPackets<pcap_loop>);
                 if (!logfilePath.empty()) {
                     char errbuf[PCAP_ERRBUF_SIZE];
                     if (pcap_setnonblock(snif->get_pcap_handle(), 1, errbuf) < 0) {
                         throw std::runtime_error(errbuf);
                     }
-                    snif->set_pcap_sniffing_method(dispatchLivePackets);
+                    snif->set_pcap_sniffing_method(readPackets<dispatchLivePackets>);
                 }
                 fprintf(stderr, "pping2 %s capturing on %s\n",
                         PPING_VERSION, fname.c_str());
@@ -1190,6 +1283,7 @@ int main(int argc, char* const* argv)
                 }
             } else {
                 snif = new FileSniffer(fname, config);
+                snif->set_pcap_sniffing_method(readPackets<pcap_loop>);
                 // No local-host concept in pcap mode. Disable explicitly
                 // rather than rely on the localIPaf == 0 branch in
                 // process_packet.
@@ -1247,6 +1341,7 @@ int main(int argc, char* const* argv)
     signal(SIGPIPE, SIG_IGN);
 
     for (const auto& packet : *snif) {
+        parsePending = false;
         if (stopRequested) break;
         reopenLogfileIfRequested();
         process_packet(packet);
@@ -1262,17 +1357,6 @@ int main(int argc, char* const* argv)
         if (capTm >= nxtSum && sumInt) {
             if (nxtSum > 0.) {
                 printSummary();
-                pktCnt = 0;
-                no_TS = 0;
-                uniDir = 0;
-                not_tcp = 0;
-                not_v4or6 = 0;
-                tsDropped = 0;
-                seqSamples = 0;
-                seqKarnDrops = 0;
-                seqStale = 0;
-                aggregatedRows = 0;
-                flowsDropped = 0;
             }
             nxtSum = capTm + sumInt;
 
@@ -1281,6 +1365,10 @@ int main(int argc, char* const* argv)
             nxtClean = capTm + cleanUp(capTm);  // get rid of stale entries
         }
     }
+
+    // Rejects since the last summary would otherwise go unreported.
+    const bool quiet = sumExplicit && sumInt == 0.;
+    if (malformed > 0 && !quiet) printSummary();
 
     // Drain every live flow with samples so no accumulator state is dropped
     // on graceful exit (signal, end of pcap, -c, -s).

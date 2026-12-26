@@ -1,14 +1,18 @@
 """
 snaplen.pcap / snaplen-144.pcap — the same packets, whole and captured at 144
-bytes; both must give the same output.
+bytes; both must give the same output. snaplen6.pcap / snaplen6-144.pcap are
+the IPv6 version.
 
-  A: no-TS IPv4, including a segment with a zero IP length field.
-  B: TS-capable IPv4.
+  A: no TS; the IPv4 version has a segment with a zero IP length field.
+  B: TS-capable.
+
+malformed.pcap — flow A over IPv6, then a packet whose payload length exceeds
+the frame.
 
 The server's first data segment is two segments merged by receive offload, and
 the client ACKs its first half before the whole.
 """
-from scapy.all import Ether, IP
+from scapy.all import Ether, IP, IPv6
 
 from . import common
 
@@ -16,9 +20,10 @@ SNAP_LEN = 144
 BASE_TIME = 1_000_002_000
 
 
-def _exchange(t0, cport, ts=False):
+def _exchange(t0, cport, ts=False, v6=False):
     mss = 1448
-    C2S, S2C = common.flow("10.0.6.10", "10.0.7.1", cport, 443)
+    hosts = ("2001:db8:6::10", "2001:db8:7::1") if v6 else ("10.0.6.10", "10.0.7.1")
+    C2S, S2C = common.flow(*hosts, cport, 443)
     c = common.isn() + 1
     s = common.isn() + 1
     # (builder, seq, ack, flags, payload length)
@@ -48,11 +53,21 @@ def _exchange(t0, cport, ts=False):
     return pkts
 
 
-def build():
+def build(v6=False):
     common.seed(20261224)
-    a = _exchange(BASE_TIME, 61000)
-    a[3][IP].len = 0
-    return a + _exchange(BASE_TIME + 1, 61001, ts=True)
+    a = _exchange(BASE_TIME, 61000, v6=v6)
+    if not v6:
+        a[3][IP].len = 0
+    return a + _exchange(BASE_TIME + 1, 61001, ts=True, v6=v6)
+
+
+def build_malformed():
+    common.seed(20261224)
+    pkts = _exchange(BASE_TIME, 61000, v6=True)
+    bad = pkts[-1].copy()
+    bad[IPv6].plen = 1000
+    bad.time = pkts[-1].time + 0.05
+    return pkts + [bad]
 
 
 def truncate(pkts):

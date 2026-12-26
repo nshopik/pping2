@@ -9,6 +9,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## Unreleased
 
+### Added
+
+- The summary line shows how many packets could not be parsed, as `<n> malformed`.
+
 ### Changed
 
 - Building pping2 requires libpcap 1.10.0 or later.
@@ -25,6 +29,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The `-e` byte fields take each packet's size from its IP length instead of its captured bytes.
 - SEQ-path RTT samples no longer end early at an ACK for part of a segment whose capture was
   truncated.
+- pping2 measures IPv6 packets longer than the captured bytes instead of skipping them.
 
 ## v1.2.4 — 2026-07-21
 

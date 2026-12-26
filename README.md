@@ -294,6 +294,9 @@ omits the tag.
 The summary line gains three new counters when non-zero:
 `<n> seq samples,` `<n> seq karn drops,` `<n> seq stale,`.
 
+`<n> malformed,` counts the packets that could not be parsed. When it is above
+zero at exit, a last summary line is printed unless `-q` is given, for `-r` too.
+
 The `no_TS` counter only increments in `--mode ts` (where non-TS packets are
 dropped). In `seq` and `hybrid` modes those packets are handled by the SEQ
 path and are not counted.

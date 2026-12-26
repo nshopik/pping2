@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,7 @@ static const char* g_current_test = nullptr;
  * ---------------------------------------------------------------------- */
 #define main pping_main
 #include "../pping.cpp"
+#include "tins/loopback.h"
 #undef main
 
 /* -------------------------------------------------------------------------
@@ -975,6 +977,42 @@ REGISTER_TEST(test_cleanUp_slices_large_tables);
  * process_packet: sizes come from the IP length field
  * ---------------------------------------------------------------------- */
 
+// Read one frame back through the capture path, truncated to caplen bytes.
+static Packet replay(int linkType, const PDU::serialization_type& raw, size_t caplen)
+{
+    FILE* fp = std::tmpfile();
+    pcap_t* dead = pcap_open_dead(linkType, 65535);
+    pcap_pkthdr h{};
+    h.ts.tv_sec = 1;
+    h.caplen = caplen;
+    h.len = raw.size();
+    pcap_dump(reinterpret_cast<u_char*>(pcap_dump_fopen(dead, fp)), &h, raw.data());
+    pcap_close(dead);
+    std::rewind(fp);
+    FileSniffer sniffer(fp, SnifferConfiguration());  // closes fp
+    sniffer.set_pcap_sniffing_method(readPackets<pcap_loop>);
+    Packet pkt = sniffer.next_packet();
+    parsePending = false;
+    return pkt;
+}
+
+static void test_truncated_ipv6_length_beyond_frame()
+{
+    EthernetII out = EthernetII() / IPv6("2001:db8::2", "2001:db8::1") / TCP(80, 1234) /
+                     RawPDU(std::string(1000, 'x'));
+    auto raw = out.serialize();
+    const uint32_t payload = raw.size() - 14 - 40;
+    const auto parses = [&raw](uint32_t length) {
+        raw[18] = length >> 8;
+        raw[19] = length & 0xff;
+        return static_cast<bool>(replay(DLT_EN10MB, raw, SNAP_LEN));
+    };
+    ASSERT_TRUE(parses(payload));
+    ASSERT_TRUE(!parses(payload + 1));
+    malformed = 0;
+}
+REGISTER_TEST(test_truncated_ipv6_length_beyond_frame);
+
 // Covers encapsulations that the built-in "tcp" filter keeps out of the pcap tests.
 static void test_process_packet_wire_sizes()
 {
@@ -987,33 +1025,52 @@ static void test_process_packet_wire_sizes()
     const IP v4("10.0.0.2", "10.0.0.1");
     const IPv6 v6("2001:db8::2", "2001:db8::1");
 
+    const auto own = [](const PDU& p) { return std::shared_ptr<PDU>(p.clone()); };
+
     const struct {
         const char* name;
-        EthernetII link;
+        std::shared_ptr<PDU> link;
         uint32_t payload;
         size_t captured;    // bytes kept of the frame, 0 for all
         double frame;
         uint8_t ipLen = 0;  // written over the IPv4 length field, 0 to keep it
+        int linkType = DLT_EN10MB;
     } cases[] = {
-        {"v4 cut",         EthernetII() / v4,             1000, SNAP_LEN, 1054.},
-        {"v4 padded",      EthernetII() / v4,             1,    0,        60.},
-        {"vlan cut",       EthernetII() / Dot1Q(7) / v4,  1000, SNAP_LEN, 1058.},
-        {"vlan padded",    EthernetII() / Dot1Q(7) / v4,  1,    0,        60.},
-        {"v4 in v6",       EthernetII() / v6 / v4,        1000, 0,        1094.},
-        {"v6",             EthernetII() / v6,             1000, 0,        1074.},
-        {"v6 ext header",  EthernetII() / ext6,           1000, 0,        1082.},
-        {"v4 short length", EthernetII() / v4,            0,    0,        60., 10},
+        {"v4 cut",         own(EthernetII() / v4),             1000, SNAP_LEN, 1054.},
+        {"v4 padded",      own(EthernetII() / v4),             1,    0,        60.},
+        {"vlan cut",       own(EthernetII() / Dot1Q(7) / v4),  1000, SNAP_LEN, 1058.},
+        {"vlan padded",    own(EthernetII() / Dot1Q(7) / v4),  1,    0,        60.},
+        {"v4 in v6",       own(EthernetII() / v6 / v4),        1000, 0,        1094.},
+        {"v6",             own(EthernetII() / v6),             1000, 0,        1074.},
+        {"v6 cut",         own(EthernetII() / v6),             1000, SNAP_LEN, 1074.},
+        {"v6 ext header",  own(EthernetII() / ext6),           1000, 0,        1082.},
+        {"v6 ext header cut", own(EthernetII() / ext6),        1000, SNAP_LEN, 1082.},
+        {"v6 vlan cut",    own(EthernetII() / Dot1Q(7) / v6),  1000, SNAP_LEN, 1078.},
+        {"v6 qinq cut",    own(EthernetII() / Dot1Q(8) / Dot1Q(7) / v6), 1000, SNAP_LEN, 1082.},
+        {"v6 cooked cut",  own(SLL() / v6),                    1000, SNAP_LEN, 1076., 0, DLT_LINUX_SLL},
+        {"v6 cooked vlan cut", own(SLL() / Dot1Q(7) / v6),     1000, SNAP_LEN, 1080., 0, DLT_LINUX_SLL},
+        {"v6 loopback cut", own(Loopback() / v6),              1000, SNAP_LEN, 1064., 0, DLT_NULL},
+        {"v6 raw cut",     own(v6),                            1000, SNAP_LEN, 1060., 0, DLT_RAW},
+        {"v4 short length", own(EthernetII() / v4),            0,    0,        60., 10},
     };
 
     for (const auto& c : cases) {
-        EthernetII out = c.link / TCP(80, 1234) / RawPDU(std::string(c.payload, 'x'));
+        std::unique_ptr<PDU> frame(c.link->clone());
+        PDU& out = *frame;
+        out /= TCP(80, 1234);
+        out /= RawPDU(std::string(c.payload, 'x'));
         TCP& tcp = out.rfind_pdu<TCP>();
         tcp.seq(5000);
         tcp.flags(TCP::ACK);
         auto raw = out.serialize();
-        if (c.captured) raw.resize(std::min(raw.size(), c.captured));
         if (c.ipLen) raw[17] = c.ipLen;
-        const EthernetII parsed(raw.data(), raw.size());
+        const Packet pkt = replay(c.linkType, raw, c.captured ? c.captured : raw.size());
+        if (!pkt) {
+            std::fprintf(stderr, "  %s: rejected\n", c.name);
+            ASSERT_TRUE(false);
+            continue;
+        }
+        const PDU& parsed = *pkt.pdu();
 
         // The peer flow must exist, or the packet counts as one-directional.
         FlowKey fk;
@@ -1032,7 +1089,7 @@ static void test_process_packet_wire_sizes()
         fk.dport = 80;
         flows[fk.reversed()] = allocFlowRec();
 
-        process_packet(Packet(parsed, Timestamp(std::chrono::seconds(1))));
+        process_packet(pkt);
 
         const auto it = flows.find(fk);
         const bool ok = it != flows.end() && it->second->bytesSnt == c.frame

@@ -8,7 +8,7 @@ scapy packets; build.py writes them via `write(name, pkts)` below.
 import random
 from pathlib import Path
 
-from scapy.all import Ether, IP, TCP, Raw, wrpcap
+from scapy.all import Ether, IP, IPv6, TCP, Raw, wrpcap
 
 PCAPS_DIR = Path(__file__).resolve().parent.parent / "pcaps"
 
@@ -37,9 +37,11 @@ LIN_OPTS_DATA = lambda tsval, tsecr: [
 
 def flow(cip, sip, cport, sport):
     """Return (c2s, s2c) segment builders for one client/server pair."""
+    ip = IPv6 if ":" in cip else IP
+
     def seg(src_mac, dst_mac, src, dst, sp, dp):
         def build(seq, ack, flags, payload=b"", opts=None):
-            return Ether(src=src_mac, dst=dst_mac) / IP(src=src, dst=dst) / \
+            return Ether(src=src_mac, dst=dst_mac) / ip(src=src, dst=dst) / \
                    TCP(sport=sp, dport=dp, seq=seq, ack=ack, flags=flags,
                        options=opts or []) / Raw(load=payload)
         return build
